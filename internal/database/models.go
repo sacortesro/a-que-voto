@@ -46,7 +46,7 @@ type Bill struct {
 	CurrentStage        string
 	CurrentResult       string
 	Topic               sql.NullString
-	TermID              sql.NullInt16
+	TermID              int16
 	LegislatureFilingID sql.NullInt16
 	CreatedAt           time.Time
 	CreatedBy           uuid.UUID
