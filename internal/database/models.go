@@ -40,12 +40,11 @@ type Bill struct {
 	ChamberNumber       sql.NullString
 	SenateNumber        sql.NullString
 	Kind                string
-	Initiative          string
+	Initiative          sql.NullString
 	OriginChamber       interface{}
 	FiledAt             sql.NullTime
 	CurrentStage        string
 	CurrentResult       string
-	Topic               sql.NullString
 	TermID              int16
 	LegislatureFilingID sql.NullInt16
 	CreatedAt           time.Time
