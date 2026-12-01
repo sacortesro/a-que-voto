@@ -15,10 +15,14 @@ const (
 
 // insertBillKind inserts a valid bill varying only kind and initiative.
 func insertBillKind(tx *sql.Tx, termID int16, kind string, initiative sql.NullString) error {
-	_, err := tx.Exec(`INSERT INTO bill (title, chamber_number, kind, initiative,
-			current_stage, current_result, term_id)
-		VALUES ('t', '1/2026C', $1, $2, 'radicado', 'PENDIENTE', $3)`,
-		kind, initiative, termID)
+	raw, err := anyRawDocument(tx)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO bill (title, chamber_number, kind, initiative,
+			current_stage, current_result, term_id, raw_document_id)
+		VALUES ('t', '1/2026C', $1, $2, 'radicado', 'PENDIENTE', $3, $4)`,
+		kind, initiative, termID, raw)
 	return err
 }
 

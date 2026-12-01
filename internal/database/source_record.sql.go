@@ -26,7 +26,7 @@ type CreateSourceRecordParams struct {
 	ExternalID    string
 	Payload       json.RawMessage
 	PayloadSha256 []byte
-	RawDocumentID uuid.NullUUID
+	RawDocumentID uuid.UUID
 	FirstSeenAt   time.Time
 	LastSeenAt    time.Time
 	EntityID      uuid.NullUUID

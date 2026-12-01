@@ -33,11 +33,27 @@ func insertTerm(t *testing.T, tx *sql.Tx, label, start, end string) int16 {
 
 // insertBill inserts a minimal valid bill with the given identity columns.
 func insertBill(tx *sql.Tx, chamber, senate sql.NullString, termID sql.NullInt16) error {
-	_, err := tx.Exec(`INSERT INTO bill (title, chamber_number, senate_number, kind, initiative,
-			current_stage, current_result, term_id)
-		VALUES ('t', $1, $2, 'ley', 'legislativa', 'radicado', 'PENDIENTE', $3)`,
-		chamber, senate, termID)
+	raw, err := anyRawDocument(tx)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO bill (title, chamber_number, senate_number, kind, initiative,
+			current_stage, current_result, term_id, raw_document_id)
+		VALUES ('t', $1, $2, 'ley', 'legislativa', 'radicado', 'PENDIENTE', $3, $4)`,
+		chamber, senate, termID, raw)
 	return err
+}
+
+// anyRawDocument creates a source and raw document, so bills have provenance.
+func anyRawDocument(tx *sql.Tx) (string, error) {
+	var raw string
+	err := tx.QueryRow(`WITH s AS (
+			INSERT INTO source (code, base_url, priority)
+			VALUES ('raw-' || uuidv7()::text, 'https://example.test', 1) RETURNING id)
+		INSERT INTO raw_document (source_id, url, content_sha256, fetched_at)
+		SELECT id, 'https://example.test/x', decode(repeat('ab', 32), 'hex'), now() FROM s
+		RETURNING id::text`).Scan(&raw)
+	return raw, err
 }
 
 func ns(s string) sql.NullString { return sql.NullString{String: s, Valid: s != ""} }

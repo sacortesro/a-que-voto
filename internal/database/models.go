@@ -51,14 +51,16 @@ type Bill struct {
 	CreatedBy           uuid.UUID
 	UpdatedAt           time.Time
 	UpdatedBy           uuid.UUID
+	RawDocumentID       uuid.UUID
 }
 
 type BillAuthor struct {
-	BillID    uuid.UUID
-	PersonID  uuid.UUID
-	Role      string
-	CreatedAt time.Time
-	CreatedBy uuid.UUID
+	BillID        uuid.UUID
+	PersonID      uuid.UUID
+	Role          string
+	CreatedAt     time.Time
+	CreatedBy     uuid.UUID
+	RawDocumentID uuid.UUID
 }
 
 type BillDocument struct {
@@ -67,23 +69,25 @@ type BillDocument struct {
 	Kind          string
 	GazetteNumber sql.NullString
 	PublishedAt   sql.NullTime
-	RawDocumentID uuid.NullUUID
+	RawDocumentID uuid.UUID
 	TextExtracted bool
 	CreatedAt     time.Time
 	CreatedBy     uuid.UUID
 	UpdatedAt     time.Time
 	UpdatedBy     uuid.UUID
+	Url           string
 }
 
 type BillRapporteur struct {
-	BillID       uuid.UUID
-	MandateID    uuid.UUID
-	Stage        string
-	CommitteeID  uuid.NullUUID
-	Coordinator  bool
-	DesignatedAt sql.NullTime
-	CreatedAt    time.Time
-	CreatedBy    uuid.UUID
+	BillID        uuid.UUID
+	MandateID     uuid.UUID
+	Stage         string
+	CommitteeID   uuid.NullUUID
+	Coordinator   bool
+	DesignatedAt  sql.NullTime
+	CreatedAt     time.Time
+	CreatedBy     uuid.UUID
+	RawDocumentID uuid.UUID
 }
 
 type BillRelation struct {
@@ -92,18 +96,20 @@ type BillRelation struct {
 	Kind          string
 	CreatedAt     time.Time
 	CreatedBy     uuid.UUID
+	RawDocumentID uuid.UUID
 }
 
 type BillStageEvent struct {
-	ID          uuid.UUID
-	BillID      uuid.UUID
-	Stage       string
-	Result      string
-	OccurredAt  sql.NullTime
-	CommitteeID uuid.NullUUID
-	SourceID    sql.NullInt16
-	CreatedAt   time.Time
-	CreatedBy   uuid.UUID
+	ID            uuid.UUID
+	BillID        uuid.UUID
+	Stage         string
+	Result        string
+	OccurredAt    time.Time
+	CommitteeID   uuid.NullUUID
+	SourceID      int16
+	CreatedAt     time.Time
+	CreatedBy     uuid.UUID
+	RawDocumentID uuid.UUID
 }
 
 type Committee struct {
@@ -286,7 +292,7 @@ type SourceRecord struct {
 	ExternalID    string
 	Payload       json.RawMessage
 	PayloadSha256 []byte
-	RawDocumentID uuid.NullUUID
+	RawDocumentID uuid.UUID
 	FirstSeenAt   time.Time
 	LastSeenAt    time.Time
 	EntityID      uuid.NullUUID
