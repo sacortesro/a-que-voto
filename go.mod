@@ -9,4 +9,5 @@ require (
 	github.com/joho/godotenv v1.5.1
 	github.com/lib/pq v1.12.3
 	github.com/sqlc-dev/pqtype v0.3.0
+	golang.org/x/text v0.45.0
 )
