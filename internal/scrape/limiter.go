@@ -11,12 +11,11 @@ import (
 const minInterval = 2 * time.Second
 
 type limiter struct {
-	mu       sync.Mutex
-	next     map[string]time.Time
-	interval map[string]time.Duration
-	def      time.Duration
-	now      func() time.Time
-	sleep    func(context.Context, time.Duration) error
+	mu    sync.Mutex
+	next  map[string]time.Time
+	def   time.Duration
+	now   func() time.Time
+	sleep func(context.Context, time.Duration) error
 }
 
 func (l *limiter) wait(ctx context.Context, host string) error {
@@ -26,7 +25,7 @@ func (l *limiter) wait(ctx context.Context, host string) error {
 	if at.Before(now) {
 		at = now
 	}
-	l.next[host] = at.Add(max(l.interval[host], l.def))
+	l.next[host] = at.Add(l.def)
 	l.mu.Unlock()
 	if d := at.Sub(now); d > 0 {
 		return l.sleep(ctx, d)

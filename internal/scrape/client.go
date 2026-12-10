@@ -69,11 +69,11 @@ func New(cfg Config) (*Client, error) {
 		cfg.Rand = rand.Float64
 	}
 	ua := "AQV-scraper/" + Version + " (+" + contact + ")"
-	lim := &limiter{next: map[string]time.Time{}, interval: map[string]time.Duration{}, def: max(cfg.Interval, minInterval), now: cfg.Now, sleep: cfg.Sleep}
+	lim := &limiter{next: map[string]time.Time{}, def: max(cfg.Interval, minInterval), now: cfg.Now, sleep: cfg.Sleep}
 	return &Client{http: &http.Client{Transport: &politeTransport{base: cfg.Transport, ua: ua, lim: lim}, CheckRedirect: checkRedirect}, lim: lim, cfg: cfg}, nil
 }
 
-// Fetch GETs rawURL, retrying transient failures.
+// Fetch GETs rawURL, retrying transient failures; it does not check robots.txt, scrapers must use NewRobotsFetcher.
 func (c *Client) Fetch(ctx context.Context, rawURL string) (*Page, error) {
 	if u, err := url.Parse(rawURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidURL, rawURL)
@@ -145,11 +145,4 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	case <-time.After(d):
 		return nil
 	}
-}
-
-// SetInterval sets the minimum spacing for host; it never goes below the client default.
-func (c *Client) SetInterval(host string, d time.Duration) {
-	c.lim.mu.Lock()
-	defer c.lim.mu.Unlock()
-	c.lim.interval[strings.ToLower(host)] = d
 }

@@ -21,3 +21,8 @@ type StatusError struct {
 func (e *StatusError) Error() string {
 	return fmt.Sprintf("scrape: %s returned status %d", e.URL, e.Code)
 }
+
+var (
+	ErrRobotsPresent     = errors.New("scrape: robots.txt exists and needs human review")
+	ErrRobotsUnavailable = errors.New("scrape: robots.txt unavailable")
+)

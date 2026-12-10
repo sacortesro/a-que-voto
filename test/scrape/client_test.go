@@ -13,8 +13,9 @@ import (
 )
 
 type call struct {
-	at time.Time
-	ua string
+	at   time.Time
+	ua   string
+	path string
 }
 
 type fakeNet struct {
@@ -34,7 +35,7 @@ func (f *fakeNet) Sleep(ctx context.Context, d time.Duration) error {
 }
 
 func (f *fakeNet) RoundTrip(r *http.Request) (*http.Response, error) {
-	f.calls = append(f.calls, call{f.now, r.Header.Get("User-Agent")})
+	f.calls = append(f.calls, call{f.now, r.Header.Get("User-Agent"), r.URL.Path})
 	res, err := f.reply(len(f.calls), r)
 	if res != nil {
 		res.Request = r

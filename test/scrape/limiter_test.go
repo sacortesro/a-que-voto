@@ -41,19 +41,15 @@ func TestContextCancelDuringSpacingWait(t *testing.T) {
 	}
 }
 
-func TestIntervalOverridesAndFloor(t *testing.T) {
+func TestConfigIntervalAndFloor(t *testing.T) {
 	for name, tc := range map[string]struct {
 		cfg  time.Duration
-		set  time.Duration
 		want time.Duration
 	}{
-		"SetInterval raises":       {0, 5 * time.Second, 5 * time.Second},
-		"SetInterval cannot lower": {0, time.Second, 2 * time.Second},
-		"Config.Interval raises":   {3 * time.Second, 0, 3 * time.Second},
-		"Config.Interval floor":    {time.Second, 0, 2 * time.Second},
+		"Config.Interval raises": {3 * time.Second, 3 * time.Second},
+		"Config.Interval floor":  {time.Second, 2 * time.Second},
 	} {
 		c, net := setup(t, always(200), func(cfg *scrape.Config) { cfg.Interval = tc.cfg })
-		c.SetInterval("a.test", tc.set)
 		t0 := net.now
 		_, _ = fetch(c, "https://a.test/x"), fetch(c, "https://a.test/x")
 		if got := net.calls[1].at.Sub(t0); got != tc.want {
