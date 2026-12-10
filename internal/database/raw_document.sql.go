@@ -74,6 +74,66 @@ func (q *Queries) GetLatestRawDocumentHash(ctx context.Context, arg GetLatestRaw
 	return content_sha256, err
 }
 
+const getOrCreateRawDocument = `-- name: GetOrCreateRawDocument :one
+WITH ins AS (
+  INSERT INTO raw_document
+  (source_id, url, content_sha256, content_type, fetched_at, fetch_run_id)
+  VALUES ($1, $2, $3, $4, $5, $6)
+  ON CONFLICT DO NOTHING
+  RETURNING id, source_id, url, content_sha256, content_type, fetched_at, fetch_run_id, created_at, created_by
+)
+SELECT id, source_id, url, content_sha256, content_type, fetched_at, fetch_run_id, created_at, created_by FROM ins
+UNION ALL
+SELECT id, source_id, url, content_sha256, content_type, fetched_at, fetch_run_id, created_at, created_by FROM raw_document
+WHERE source_id = $1 AND url = $2 AND content_sha256 = $3
+LIMIT 1
+`
+
+type GetOrCreateRawDocumentParams struct {
+	SourceID      int16
+	Url           string
+	ContentSha256 []byte
+	ContentType   sql.NullString
+	FetchedAt     time.Time
+	FetchRunID    uuid.NullUUID
+}
+
+type GetOrCreateRawDocumentRow struct {
+	ID            uuid.UUID
+	SourceID      int16
+	Url           string
+	ContentSha256 []byte
+	ContentType   sql.NullString
+	FetchedAt     time.Time
+	FetchRunID    uuid.NullUUID
+	CreatedAt     time.Time
+	CreatedBy     uuid.UUID
+}
+
+func (q *Queries) GetOrCreateRawDocument(ctx context.Context, arg GetOrCreateRawDocumentParams) (GetOrCreateRawDocumentRow, error) {
+	row := q.db.QueryRowContext(ctx, getOrCreateRawDocument,
+		arg.SourceID,
+		arg.Url,
+		arg.ContentSha256,
+		arg.ContentType,
+		arg.FetchedAt,
+		arg.FetchRunID,
+	)
+	var i GetOrCreateRawDocumentRow
+	err := row.Scan(
+		&i.ID,
+		&i.SourceID,
+		&i.Url,
+		&i.ContentSha256,
+		&i.ContentType,
+		&i.FetchedAt,
+		&i.FetchRunID,
+		&i.CreatedAt,
+		&i.CreatedBy,
+	)
+	return i, err
+}
+
 const listRawDocumentsBySource = `-- name: ListRawDocumentsBySource :many
 SELECT id, source_id, url, content_sha256, content_type, fetched_at, fetch_run_id, created_at, created_by
 FROM raw_document

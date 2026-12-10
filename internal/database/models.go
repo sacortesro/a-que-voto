@@ -41,7 +41,7 @@ type Bill struct {
 	SenateNumber        sql.NullString
 	Kind                string
 	Initiative          sql.NullString
-	OriginChamber       interface{}
+	OriginChamber       sql.NullString
 	FiledAt             sql.NullTime
 	CurrentStage        string
 	CurrentResult       string
@@ -141,7 +141,7 @@ type CommitteeMembership struct {
 
 type DataConflict struct {
 	ID              uuid.UUID
-	EntityType      interface{}
+	EntityType      string
 	EntityID        uuid.UUID
 	Field           string
 	CandidateValues json.RawMessage
@@ -176,7 +176,7 @@ type DocumentKind struct {
 
 type Event struct {
 	ID         uuid.UUID
-	EntityType interface{}
+	EntityType string
 	EntityID   uuid.UUID
 	Kind       string
 	Payload    json.RawMessage
@@ -217,7 +217,7 @@ type FetchRunError struct {
 
 type Follow struct {
 	ActorID    uuid.UUID
-	EntityType interface{}
+	EntityType string
 	EntityID   uuid.UUID
 	CreatedAt  time.Time
 	CreatedBy  uuid.UUID
@@ -304,7 +304,7 @@ type Source struct {
 type SourceRecord struct {
 	ID            uuid.UUID
 	SourceID      int16
-	EntityType    interface{}
+	EntityType    string
 	ExternalID    string
 	Payload       json.RawMessage
 	PayloadSha256 []byte
