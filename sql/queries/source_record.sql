@@ -1,5 +1,11 @@
--- name: CreateSourceRecord :one
+-- name: UpsertSourceRecord :one
 INSERT INTO source_record
 (source_id, entity_type, external_id, payload, payload_sha256, raw_document_id, first_seen_at, last_seen_at, entity_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+VALUES ($1, $2, $3, $4, $5, $6, sqlc.arg(seen_at), sqlc.arg(seen_at), $7)
+ON CONFLICT (source_id, entity_type, external_id) DO UPDATE
+SET payload = EXCLUDED.payload,
+    payload_sha256 = EXCLUDED.payload_sha256,
+    raw_document_id = EXCLUDED.raw_document_id,
+    last_seen_at = GREATEST(source_record.last_seen_at, EXCLUDED.last_seen_at),
+    entity_id = COALESCE(EXCLUDED.entity_id, source_record.entity_id)
 RETURNING *;

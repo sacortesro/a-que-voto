@@ -13,36 +13,40 @@ import (
 	"github.com/google/uuid"
 )
 
-const createSourceRecord = `-- name: CreateSourceRecord :one
+const upsertSourceRecord = `-- name: UpsertSourceRecord :one
 INSERT INTO source_record
 (source_id, entity_type, external_id, payload, payload_sha256, raw_document_id, first_seen_at, last_seen_at, entity_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+VALUES ($1, $2, $3, $4, $5, $6, $8, $8, $7)
+ON CONFLICT (source_id, entity_type, external_id) DO UPDATE
+SET payload = EXCLUDED.payload,
+    payload_sha256 = EXCLUDED.payload_sha256,
+    raw_document_id = EXCLUDED.raw_document_id,
+    last_seen_at = GREATEST(source_record.last_seen_at, EXCLUDED.last_seen_at),
+    entity_id = COALESCE(EXCLUDED.entity_id, source_record.entity_id)
 RETURNING id, source_id, entity_type, external_id, payload, payload_sha256, raw_document_id, first_seen_at, last_seen_at, entity_id, created_at, created_by, updated_at, updated_by
 `
 
-type CreateSourceRecordParams struct {
+type UpsertSourceRecordParams struct {
 	SourceID      int16
-	EntityType    interface{}
+	EntityType    string
 	ExternalID    string
 	Payload       json.RawMessage
 	PayloadSha256 []byte
 	RawDocumentID uuid.UUID
-	FirstSeenAt   time.Time
-	LastSeenAt    time.Time
 	EntityID      uuid.NullUUID
+	SeenAt        time.Time
 }
 
-func (q *Queries) CreateSourceRecord(ctx context.Context, arg CreateSourceRecordParams) (SourceRecord, error) {
-	row := q.db.QueryRowContext(ctx, createSourceRecord,
+func (q *Queries) UpsertSourceRecord(ctx context.Context, arg UpsertSourceRecordParams) (SourceRecord, error) {
+	row := q.db.QueryRowContext(ctx, upsertSourceRecord,
 		arg.SourceID,
 		arg.EntityType,
 		arg.ExternalID,
 		arg.Payload,
 		arg.PayloadSha256,
 		arg.RawDocumentID,
-		arg.FirstSeenAt,
-		arg.LastSeenAt,
 		arg.EntityID,
+		arg.SeenAt,
 	)
 	var i SourceRecord
 	err := row.Scan(

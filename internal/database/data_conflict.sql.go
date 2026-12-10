@@ -21,7 +21,7 @@ RETURNING id, entity_type, entity_id, field, candidate_values, status, resolutio
 `
 
 type CreateDataConflictParams struct {
-	EntityType      interface{}
+	EntityType      string
 	EntityID        uuid.UUID
 	Field           string
 	CandidateValues json.RawMessage

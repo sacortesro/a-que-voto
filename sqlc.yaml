@@ -10,3 +10,8 @@ sql:
         overrides:
           - db_type: "chamber_t"
             go_type: "string"
+          - db_type: "chamber_t"
+            nullable: true
+            go_type: "database/sql.NullString"
+          - db_type: "entity_type_t"
+            go_type: "string"
