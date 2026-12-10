@@ -13,3 +13,8 @@ SELECT *
 FROM term
 ORDER BY start_date ASC
 LIMIT 50;
+
+-- name: GetTermByDate :one
+SELECT *
+FROM term
+WHERE sqlc.arg(day)::date BETWEEN start_date AND end_date;
