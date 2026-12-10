@@ -56,11 +56,14 @@ type Bill struct {
 
 type BillAuthor struct {
 	BillID        uuid.UUID
-	PersonID      uuid.UUID
+	PersonID      uuid.NullUUID
 	Role          string
 	CreatedAt     time.Time
 	CreatedBy     uuid.UUID
 	RawDocumentID uuid.UUID
+	ID            uuid.UUID
+	RawName       string
+	RawNameNorm   string
 }
 
 type BillDocument struct {

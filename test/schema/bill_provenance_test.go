@@ -115,13 +115,14 @@ func TestBillProvenanceRequired(t *testing.T) {
 
 	t.Run("bill_author without raw_document rejected", func(t *testing.T) {
 		p := newProvenance(t, db)
-		_, err := p.tx.Exec(`INSERT INTO bill_author (bill_id, person_id) VALUES ($1, $2)`, p.bill, p.person)
+		_, err := p.tx.Exec(`INSERT INTO bill_author (bill_id, person_id, raw_name, raw_name_norm) VALUES ($1, $2, 'Ana Prueba', 'ana prueba')`, p.bill, p.person)
 		assertNotNull(t, err, "raw_document_id")
 	})
 
 	t.Run("bill_author with raw_document accepted", func(t *testing.T) {
 		p := newProvenance(t, db)
-		_, err := p.tx.Exec(`INSERT INTO bill_author (bill_id, person_id, raw_document_id) VALUES ($1, $2, $3)`,
+		_, err := p.tx.Exec(`INSERT INTO bill_author (bill_id, person_id, raw_name, raw_name_norm, raw_document_id)
+			VALUES ($1, $2, 'Ana Prueba', 'ana prueba', $3)`,
 			p.bill, p.person, p.rawA)
 		if err != nil {
 			t.Fatalf("want accepted, got %v", err)
