@@ -106,7 +106,7 @@ func (j scrapePersons) Run(ctx context.Context) (jobs.Result, error) {
 	}
 
 	if !changeCongressList {
-		return jobs.Result{ItemsSeen: len(scrapeDocument.Props.PageProps.InitialList), ItemsChanged: 0}, nil
+		return jobs.Result{ItemsSeen: len(scrapeDocument.Props.PageProps.InitialList)}, nil
 	}
 
 	runID, ok := jobs.RunID(ctx)
@@ -121,11 +121,13 @@ func (j scrapePersons) Run(ctx context.Context) (jobs.Result, error) {
 	}
 
 	personCount, err := j.createScrapedPersons(ctx, scrapeDocument)
+	result := jobs.Result{ItemsSeen: len(scrapeDocument.Props.PageProps.InitialList), ItemsCreated: personCount}
 	if err != nil {
-		return jobs.Result{}, err
+		result.Fail(source.ID, "", err)
+		return result, err
 	}
 
-	return jobs.Result{ItemsSeen: len(scrapeDocument.Props.PageProps.InitialList), ItemsChanged: personCount}, nil
+	return result, nil
 
 }
 
@@ -176,7 +178,7 @@ func (j scrapePersons) createRawDocument(ctx context.Context,
 
 func (j scrapePersons) createScrapedPersons(ctx context.Context, scrapeDocument *scrapeData) (int, error) {
 
-	n := len(scrapeDocument.Props.PageProps.InitialList)
+	created := 0
 
 	for _, person := range scrapeDocument.Props.PageProps.InitialList {
 		fullName := person.FirstNames + " " + person.LastNames
@@ -197,11 +199,12 @@ func (j scrapePersons) createScrapedPersons(ctx context.Context, scrapeDocument 
 			return err
 		})
 		if err != nil {
-			return 0, err
+			return created, err
 		}
+		created++
 	}
 
-	return n, nil
+	return created, nil
 }
 
 func (scrapePersons) createRequest(ctx context.Context, baseUrl string, chamber string) (*http.Request, error) {

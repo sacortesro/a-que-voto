@@ -13,22 +13,45 @@ import (
 	"github.com/google/uuid"
 )
 
+const createFetchRunError = `-- name: CreateFetchRunError :exec
+INSERT INTO fetch_run_error (fetch_run_id, source_id, item_ref, message, occurred_at)
+VALUES ($1, $2, $3, $4, $5)
+`
+
+type CreateFetchRunErrorParams struct {
+	FetchRunID uuid.UUID
+	SourceID   int16
+	ItemRef    sql.NullString
+	Message    string
+	OccurredAt time.Time
+}
+
+func (q *Queries) CreateFetchRunError(ctx context.Context, arg CreateFetchRunErrorParams) error {
+	_, err := q.db.ExecContext(ctx, createFetchRunError,
+		arg.FetchRunID,
+		arg.SourceID,
+		arg.ItemRef,
+		arg.Message,
+		arg.OccurredAt,
+	)
+	return err
+}
+
 const createRun = `-- name: CreateRun :one
 INSERT INTO fetch_run 
-(job, source_id, started_at, finished_at, status, items_seen, items_changed, error)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING id, job, source_id, started_at, finished_at, status, items_seen, items_changed, error, created_at, created_by, updated_at, updated_by
+(job, source_id, started_at, finished_at, status, items_seen, error)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id, job, source_id, started_at, finished_at, status, items_seen, error, created_at, created_by, updated_at, updated_by, items_created, items_updated, items_failed
 `
 
 type CreateRunParams struct {
-	Job          string
-	SourceID     sql.NullInt16
-	StartedAt    time.Time
-	FinishedAt   sql.NullTime
-	Status       string
-	ItemsSeen    sql.NullInt32
-	ItemsChanged sql.NullInt32
-	Error        sql.NullString
+	Job        string
+	SourceID   sql.NullInt16
+	StartedAt  time.Time
+	FinishedAt sql.NullTime
+	Status     string
+	ItemsSeen  sql.NullInt32
+	Error      sql.NullString
 }
 
 func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) (FetchRun, error) {
@@ -39,7 +62,6 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) (FetchRun,
 		arg.FinishedAt,
 		arg.Status,
 		arg.ItemsSeen,
-		arg.ItemsChanged,
 		arg.Error,
 	)
 	var i FetchRun
@@ -51,12 +73,14 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) (FetchRun,
 		&i.FinishedAt,
 		&i.Status,
 		&i.ItemsSeen,
-		&i.ItemsChanged,
 		&i.Error,
 		&i.CreatedAt,
 		&i.CreatedBy,
 		&i.UpdatedAt,
 		&i.UpdatedBy,
+		&i.ItemsCreated,
+		&i.ItemsUpdated,
+		&i.ItemsFailed,
 	)
 	return i, err
 }
@@ -89,17 +113,21 @@ UPDATE fetch_run
 SET finished_at = $1,
     status = $2,
     items_seen = $3,
-    items_changed = $4,
-    error = $5
-WHERE id = $6
-RETURNING id, job, source_id, started_at, finished_at, status, items_seen, items_changed, error, created_at, created_by, updated_at, updated_by
+    items_created = $4,
+    items_updated = $5,
+    items_failed = $6,
+    error = $7
+WHERE id = $8
+RETURNING id, job, source_id, started_at, finished_at, status, items_seen, error, created_at, created_by, updated_at, updated_by, items_created, items_updated, items_failed
 `
 
 type UpdateRunParams struct {
 	FinishedAt   sql.NullTime
 	Status       string
 	ItemsSeen    sql.NullInt32
-	ItemsChanged sql.NullInt32
+	ItemsCreated sql.NullInt32
+	ItemsUpdated sql.NullInt32
+	ItemsFailed  sql.NullInt32
 	Error        sql.NullString
 	ID           uuid.UUID
 }
@@ -109,7 +137,9 @@ func (q *Queries) UpdateRun(ctx context.Context, arg UpdateRunParams) (FetchRun,
 		arg.FinishedAt,
 		arg.Status,
 		arg.ItemsSeen,
-		arg.ItemsChanged,
+		arg.ItemsCreated,
+		arg.ItemsUpdated,
+		arg.ItemsFailed,
 		arg.Error,
 		arg.ID,
 	)
@@ -122,12 +152,14 @@ func (q *Queries) UpdateRun(ctx context.Context, arg UpdateRunParams) (FetchRun,
 		&i.FinishedAt,
 		&i.Status,
 		&i.ItemsSeen,
-		&i.ItemsChanged,
 		&i.Error,
 		&i.CreatedAt,
 		&i.CreatedBy,
 		&i.UpdatedAt,
 		&i.UpdatedBy,
+		&i.ItemsCreated,
+		&i.ItemsUpdated,
+		&i.ItemsFailed,
 	)
 	return i, err
 }

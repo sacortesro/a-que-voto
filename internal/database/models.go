@@ -194,12 +194,25 @@ type FetchRun struct {
 	FinishedAt   sql.NullTime
 	Status       string
 	ItemsSeen    sql.NullInt32
-	ItemsChanged sql.NullInt32
 	Error        sql.NullString
 	CreatedAt    time.Time
 	CreatedBy    uuid.UUID
 	UpdatedAt    time.Time
 	UpdatedBy    uuid.UUID
+	ItemsCreated sql.NullInt32
+	ItemsUpdated sql.NullInt32
+	ItemsFailed  sql.NullInt32
+}
+
+type FetchRunError struct {
+	ID         uuid.UUID
+	FetchRunID uuid.UUID
+	SourceID   int16
+	ItemRef    sql.NullString
+	Message    string
+	OccurredAt time.Time
+	CreatedAt  time.Time
+	CreatedBy  uuid.UUID
 }
 
 type Follow struct {
