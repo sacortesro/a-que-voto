@@ -36,13 +36,36 @@ var (
 	ErrNoRunID      = errors.New("no run id in context")
 )
 
+// ItemError is one item a job failed to process; the runner stores it in
+// fetch_run_error under the run's id.
+type ItemError struct {
+	SourceID   int16
+	ItemRef    string
+	Message    string
+	OccurredAt time.Time
+}
+
 // Result is what a job reports back.
-// A non-empty Partial means the run finished with some errors:
-// status becomes `partial` and the message is stored in fetch_run.error.
+// The run is `partial` when Partial is set, ItemsFailed > 0 or Errors is not empty;
+// Partial is then stored in fetch_run.error.
 type Result struct {
 	ItemsSeen    int
-	ItemsChanged int
+	ItemsCreated int
+	ItemsUpdated int
+	ItemsFailed  int
+	Errors       []ItemError
 	Partial      string
+}
+
+// Fail counts a failed item and records its error for the run log.
+func (r *Result) Fail(sourceID int16, ref string, err error) {
+	r.ItemsFailed++
+	r.Errors = append(r.Errors, ItemError{
+		SourceID:   sourceID,
+		ItemRef:    ref,
+		Message:    err.Error(),
+		OccurredAt: time.Now(),
+	})
 }
 
 type Job interface {
@@ -127,22 +150,54 @@ func (r *Runner) Run(ctx context.Context, name string) error {
 
 	// The job's ctx may already be cancelled (timeout, SIGTERM). The run
 	// must still be closed, or it stays `running` until the next stale sweep.
-	closeCtx := context.WithoutCancel(ctx)
-	if err := r.store.Write(closeCtx, func(q *database.Queries) error {
-		_, err := q.UpdateRun(closeCtx, database.UpdateRunParams{
-			ID:           run.ID,
-			FinishedAt:   sql.NullTime{Time: r.now(), Valid: true},
-			Status:       status,
-			ItemsSeen:    sql.NullInt32{Int32: int32(result.ItemsSeen), Valid: true},
-			ItemsChanged: sql.NullInt32{Int32: int32(result.ItemsChanged), Valid: true},
-			Error:        sql.NullString{String: msg, Valid: msg != ""},
-		})
-		return err
-	}); err != nil {
-		return errors.Join(runErr, fmt.Errorf("close run: %w", err))
+	if err := r.closeRun(context.WithoutCancel(ctx), run.ID, result, status, msg); err != nil {
+		return errors.Join(runErr, err)
 	}
 
 	return runErr
+}
+
+func (r *Runner) closeRun(ctx context.Context, runID uuid.UUID, result Result, status, msg string) error {
+	update := func(q *database.Queries) error {
+		_, err := q.UpdateRun(ctx, database.UpdateRunParams{
+			ID:           runID,
+			FinishedAt:   sql.NullTime{Time: r.now(), Valid: true},
+			Status:       status,
+			ItemsSeen:    sql.NullInt32{Int32: int32(result.ItemsSeen), Valid: true},
+			ItemsCreated: sql.NullInt32{Int32: int32(result.ItemsCreated), Valid: true},
+			ItemsUpdated: sql.NullInt32{Int32: int32(result.ItemsUpdated), Valid: true},
+			ItemsFailed:  sql.NullInt32{Int32: int32(result.ItemsFailed), Valid: true},
+			Error:        sql.NullString{String: msg, Valid: msg != ""},
+		})
+		return err
+	}
+
+	logErr := r.store.Write(ctx, func(q *database.Queries) error {
+		if err := update(q); err != nil {
+			return err
+		}
+		for _, e := range result.Errors {
+			if err := q.CreateFetchRunError(ctx, database.CreateFetchRunErrorParams{
+				FetchRunID: runID,
+				SourceID:   e.SourceID,
+				ItemRef:    sql.NullString{String: e.ItemRef, Valid: e.ItemRef != ""},
+				Message:    e.Message,
+				OccurredAt: e.OccurredAt,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if logErr == nil {
+		return nil
+	}
+
+	// The run must still close even if its error log could not be written.
+	if err := r.store.Write(ctx, update); err != nil {
+		return errors.Join(fmt.Errorf("write run log: %w", logErr), fmt.Errorf("close run: %w", err))
+	}
+	return fmt.Errorf("write run log: %w", logErr)
 }
 
 // runSafely turns a panic into an ordinary error, so the run is still closed
@@ -162,6 +217,8 @@ func outcome(res Result, runErr error) (status, msg string) {
 		return StatusFailed, runErr.Error()
 	case res.Partial != "":
 		return StatusPartial, res.Partial
+	case res.ItemsFailed > 0 || len(res.Errors) > 0:
+		return StatusPartial, fmt.Sprintf("%d items failed", max(res.ItemsFailed, len(res.Errors)))
 	default:
 		return StatusOK, ""
 	}

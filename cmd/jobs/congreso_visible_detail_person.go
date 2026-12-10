@@ -78,48 +78,51 @@ func (j scrapeDetailPerson) Run(ctx context.Context) (jobs.Result, error) {
 		return jobs.Result{}, err
 	}
 
-	updateCount, failed := 0, 0
+	result := jobs.Result{ItemsSeen: len(persons)}
+	abort := func(person database.GetPersonsCongresoVisibleRow, err error) (jobs.Result, error) {
+		result.Fail(source.ID, person.ID.String(), err)
+		return result, err
+	}
 
 	for i, person := range persons {
 
 		// Pause between profiles so the site sees a slow reader, not a flood.
 		if i > 0 {
 			if err := waitBetweenRequests(ctx, requestDelay); err != nil {
-				return jobs.Result{}, err
+				return abort(person, err)
 			}
 		}
 
 		req, err := j.createRequest(ctx, source.BaseUrl, "/congresistas/perfil/", person)
 		if err != nil {
-			return jobs.Result{}, err
+			return abort(person, err)
 		}
 
 		_, body, err := httpRequestPage(req)
 		if err != nil {
-			return jobs.Result{}, err
+			return abort(person, err)
 		}
 
 		scrapedData, err := parseNextData[scrapeDetailData](body)
 		if err != nil {
-			return jobs.Result{}, err
+			return abort(person, err)
 		}
 
 		_, err = j.updatePersonDetail(ctx, scrapedData.Props.PageProps.Data, person.ID)
 		if err != nil {
 			log.Printf("update person %s: %v", person.ID, err)
-			failed++
+			result.Fail(source.ID, person.ID.String(), err)
 			continue
 		}
 
-		updateCount++
+		result.ItemsUpdated++
 	}
 
-	var partial string
-	if failed > 0 {
-		partial = fmt.Sprintf("%d of %d profiles failed to update", failed, len(persons))
+	if result.ItemsFailed > 0 {
+		result.Partial = fmt.Sprintf("%d of %d profiles failed to update", result.ItemsFailed, len(persons))
 	}
 
-	return jobs.Result{ItemsSeen: len(persons), ItemsChanged: updateCount, Partial: partial}, nil
+	return result, nil
 }
 
 func (j scrapeDetailPerson) updatePersonDetail(ctx context.Context, detail personDetail, id uuid.UUID) (database.Person, error) {
