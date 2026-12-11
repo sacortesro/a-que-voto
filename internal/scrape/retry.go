@@ -19,7 +19,8 @@ func retryable(err error) bool {
 	if errors.As(err, &se) {
 		return se.Code == http.StatusTooManyRequests || se.Code >= 500 && se.Code != 501 && se.Code != 505
 	}
-	return !errors.Is(err, ErrBodyTooLarge) && !errors.Is(err, ErrInvalidURL) && !errors.Is(err, ErrRedirect)
+	return !errors.Is(err, ErrBodyTooLarge) && !errors.Is(err, ErrInvalidURL) && !errors.Is(err, ErrRedirect) &&
+		!errors.Is(err, ErrRobotsPresent) && !errors.Is(err, ErrRobotsUnavailable)
 }
 
 func backoff(n int) time.Duration { return min(baseBackoff<<min(n, 5), maxBackoff) }
