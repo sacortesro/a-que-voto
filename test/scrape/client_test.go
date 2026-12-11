@@ -35,7 +35,11 @@ func (f *fakeNet) Sleep(ctx context.Context, d time.Duration) error {
 
 func (f *fakeNet) RoundTrip(r *http.Request) (*http.Response, error) {
 	f.calls = append(f.calls, call{f.now, r.Header.Get("User-Agent")})
-	return f.reply(len(f.calls), r)
+	res, err := f.reply(len(f.calls), r)
+	if res != nil {
+		res.Request = r
+	}
+	return res, err
 }
 
 func resp(code int, body string, hdr ...string) *http.Response {
@@ -182,14 +186,6 @@ func TestBodyLimit(t *testing.T) {
 		if errors.Is(err, scrape.ErrBodyTooLarge) != wantErr || (err == nil) == (p == nil) {
 			t.Errorf("max %d: page %v err %v, want too-large=%v", max, p, err, wantErr)
 		}
-	}
-}
-
-func TestRedirectsAreNotFollowed(t *testing.T) {
-	c, net := setup(t, always(302, "Location", "https://a.test/again"), nil)
-	wantStatus(t, fetch(c, "https://a.test/x"), 302)
-	if len(net.calls) != 1 {
-		t.Fatalf("calls = %d, want 1", len(net.calls))
 	}
 }
 

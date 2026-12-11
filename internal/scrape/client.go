@@ -13,6 +13,7 @@ import (
 )
 
 const Version = "0.1"
+const maxRedirects = 5
 
 // Page is a fetched response.
 type Page struct {
@@ -33,6 +34,7 @@ type Config struct {
 	Transport   http.RoundTripper
 	Now         func() time.Time
 	Sleep       func(ctx context.Context, d time.Duration) error
+	Interval    time.Duration
 	MaxAttempts int
 	MaxBody     int64
 	Rand        func() float64
@@ -41,6 +43,7 @@ type Config struct {
 // Client is a polite HTTP client.
 type Client struct {
 	http *http.Client
+	lim  *limiter
 	cfg  Config
 }
 
@@ -66,18 +69,8 @@ func New(cfg Config) (*Client, error) {
 		cfg.Rand = rand.Float64
 	}
 	ua := "AQV-scraper/" + Version + " (+" + contact + ")"
-	return &Client{http: &http.Client{Transport: &uaTransport{base: cfg.Transport, ua: ua}, CheckRedirect: refuseRedirects}, cfg: cfg}, nil
-}
-
-type uaTransport struct {
-	base http.RoundTripper
-	ua   string
-}
-
-func (t *uaTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	r = r.Clone(r.Context())
-	r.Header.Set("User-Agent", t.ua)
-	return t.base.RoundTrip(r)
+	lim := &limiter{next: map[string]time.Time{}, interval: map[string]time.Duration{}, def: max(cfg.Interval, minInterval), now: cfg.Now, sleep: cfg.Sleep}
+	return &Client{http: &http.Client{Transport: &politeTransport{base: cfg.Transport, ua: ua, lim: lim}, CheckRedirect: checkRedirect}, lim: lim, cfg: cfg}, nil
 }
 
 // Fetch GETs rawURL, retrying transient failures.
@@ -122,10 +115,28 @@ func (c *Client) once(ctx context.Context, rawURL string) (*Page, time.Duration,
 	if int64(len(body)) > c.cfg.MaxBody {
 		return nil, 0, ErrBodyTooLarge
 	}
-	return &Page{URL: rawURL, Status: res.StatusCode, Header: res.Header, Body: body}, 0, nil
+	return &Page{URL: res.Request.URL.String(), Status: res.StatusCode, Header: res.Header, Body: body}, 0, nil
 }
 
-func refuseRedirects(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	prev := via[len(via)-1].URL
+	upgrade := prev.Scheme == "http" && req.URL.Scheme == "https" && port(prev) == "80" && port(req.URL) == "443"
+	if len(via) > maxRedirects || prev.Scheme == "https" && req.URL.Scheme != "https" ||
+		!strings.EqualFold(prev.Hostname(), req.URL.Hostname()) || port(prev) != port(req.URL) && !upgrade {
+		return ErrRedirect
+	}
+	return nil
+}
+
+func port(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	if u.Scheme == "https" {
+		return "443"
+	}
+	return "80"
+}
 
 func sleepCtx(ctx context.Context, d time.Duration) error {
 	select {
@@ -134,4 +145,11 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	case <-time.After(d):
 		return nil
 	}
+}
+
+// SetInterval sets the minimum spacing for host; it never goes below the client default.
+func (c *Client) SetInterval(host string, d time.Duration) {
+	c.lim.mu.Lock()
+	defer c.lim.mu.Unlock()
+	c.lim.interval[strings.ToLower(host)] = d
 }
