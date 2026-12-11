@@ -38,6 +38,28 @@ func (q *Queries) CreateTerm(ctx context.Context, arg CreateTermParams) (Term, e
 	return i, err
 }
 
+const getTermByDate = `-- name: GetTermByDate :one
+SELECT id, label, start_date, end_date, created_at, created_by, updated_at, updated_by
+FROM term
+WHERE $1::date BETWEEN start_date AND end_date
+`
+
+func (q *Queries) GetTermByDate(ctx context.Context, day time.Time) (Term, error) {
+	row := q.db.QueryRowContext(ctx, getTermByDate, day)
+	var i Term
+	err := row.Scan(
+		&i.ID,
+		&i.Label,
+		&i.StartDate,
+		&i.EndDate,
+		&i.CreatedAt,
+		&i.CreatedBy,
+		&i.UpdatedAt,
+		&i.UpdatedBy,
+	)
+	return i, err
+}
+
 const getTermByLabel = `-- name: GetTermByLabel :one
 SELECT id
 FROM term

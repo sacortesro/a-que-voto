@@ -13,6 +13,30 @@ import (
 	"github.com/google/uuid"
 )
 
+const getSourceRecordHash = `-- name: GetSourceRecordHash :one
+SELECT payload_sha256, entity_id
+FROM source_record
+WHERE source_id = $1 AND entity_type = $2 AND external_id = $3
+`
+
+type GetSourceRecordHashParams struct {
+	SourceID   int16
+	EntityType string
+	ExternalID string
+}
+
+type GetSourceRecordHashRow struct {
+	PayloadSha256 []byte
+	EntityID      uuid.NullUUID
+}
+
+func (q *Queries) GetSourceRecordHash(ctx context.Context, arg GetSourceRecordHashParams) (GetSourceRecordHashRow, error) {
+	row := q.db.QueryRowContext(ctx, getSourceRecordHash, arg.SourceID, arg.EntityType, arg.ExternalID)
+	var i GetSourceRecordHashRow
+	err := row.Scan(&i.PayloadSha256, &i.EntityID)
+	return i, err
+}
+
 const upsertSourceRecord = `-- name: UpsertSourceRecord :one
 INSERT INTO source_record
 (source_id, entity_type, external_id, payload, payload_sha256, raw_document_id, first_seen_at, last_seen_at, entity_id)

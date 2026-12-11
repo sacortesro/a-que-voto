@@ -9,3 +9,8 @@ SET payload = EXCLUDED.payload,
     last_seen_at = GREATEST(source_record.last_seen_at, EXCLUDED.last_seen_at),
     entity_id = COALESCE(EXCLUDED.entity_id, source_record.entity_id)
 RETURNING *;
+
+-- name: GetSourceRecordHash :one
+SELECT payload_sha256, entity_id
+FROM source_record
+WHERE source_id = $1 AND entity_type = $2 AND external_id = $3;

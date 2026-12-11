@@ -44,3 +44,26 @@ func (q *Queries) CreateLegislature(ctx context.Context, arg CreateLegislaturePa
 	)
 	return i, err
 }
+
+const getLegislatureByDate = `-- name: GetLegislatureByDate :one
+SELECT id, term_id, label, start_date, end_date, created_at, created_by, updated_at, updated_by
+FROM legislature
+WHERE $1::date BETWEEN start_date AND end_date
+`
+
+func (q *Queries) GetLegislatureByDate(ctx context.Context, day time.Time) (Legislature, error) {
+	row := q.db.QueryRowContext(ctx, getLegislatureByDate, day)
+	var i Legislature
+	err := row.Scan(
+		&i.ID,
+		&i.TermID,
+		&i.Label,
+		&i.StartDate,
+		&i.EndDate,
+		&i.CreatedAt,
+		&i.CreatedBy,
+		&i.UpdatedAt,
+		&i.UpdatedBy,
+	)
+	return i, err
+}
