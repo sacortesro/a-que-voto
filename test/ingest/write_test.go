@@ -216,7 +216,7 @@ func TestWriteFollowsTheSourceRecord(t *testing.T) {
 	e := setup(t)
 	write := func(b ingest.Bill, want ingest.Outcome, wantErr error) {
 		t.Helper()
-		if got, err := e.w.Write(e.ctx, e.input(b)); got != want || !errors.Is(err, wantErr) {
+		if got, err := e.w.Write(e.ctx, e.input(b)); got != want || !errors.Is(err, wantErr) || ingest.IsBillError(err) != (wantErr != nil) {
 			t.Fatalf("Write = %q, %v; want %q, %v", got, err, want, wantErr)
 		}
 		if n := e.count(t, `SELECT count(*) FROM bill WHERE raw_document_id IN (SELECT id FROM raw_document WHERE source_id = $1)`, e.source); n != 1 {
@@ -255,7 +255,7 @@ func TestWriteAmbiguousNumbers(t *testing.T) {
 	}
 	both := newBill()
 	both.ExternalID, both.ChamberNumber, both.SenateNumber = 3, a.ChamberNumber, b.SenateNumber
-	if got, err := e.w.Write(e.ctx, e.input(both)); !errors.Is(err, ingest.ErrAmbiguousBill) || got != "" {
+	if got, err := e.w.Write(e.ctx, e.input(both)); !errors.Is(err, ingest.ErrAmbiguousBill) || !ingest.IsBillError(err) || got != "" {
 		t.Fatalf("Write = %q, %v; want empty outcome and ErrAmbiguousBill", got, err)
 	}
 
@@ -311,8 +311,8 @@ func TestWriteRollsBackOnFailure(t *testing.T) {
 	b.Authors = []ingest.Author{{RawName: "Ana Gómez"}}
 	b.Events = []ingest.StageEvent{{Stage: "radicado", OccurredAt: b.FiledAt}}
 	b.Documents = []ingest.Document{{Kind: "no_such_kind", URL: "https://example.test/a.pdf"}}
-	if got, err := e.w.Write(e.ctx, e.input(b)); err == nil || got != "" {
-		t.Fatalf("Write = %q, %v; want empty outcome and an error for an unknown document kind", got, err)
+	if got, err := e.w.Write(e.ctx, e.input(b)); !ingest.IsBillError(err) || got != "" {
+		t.Fatalf("Write = %q, %v; want empty outcome and a bill error for an unknown document kind", got, err)
 	}
 	// Detects a writer split into two transactions; one outside any tx fails anyway (app_actor() needs the tx actor).
 	for name, q := range map[string]string{

@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 
 	"github.com/sacortesro/a-que-voto/internal/database"
 	"github.com/sacortesro/a-que-voto/internal/names"
@@ -21,6 +23,21 @@ var ErrAmbiguousBill = errors.New("numbers match different bills")
 
 // ErrBillTaken means the numbers match a bill that another record of the same source already describes.
 var ErrBillTaken = errors.New("bill belongs to another record of this source")
+
+// ErrNoTitle means a new bill has no title.
+var ErrNoTitle = errors.New("bill has no title")
+
+// IsBillError reports whether Write failed because of the bill itself, so other bills may still be
+// written: a rule above, or a value Postgres rejects (SQLSTATE class 22 data, 23 integrity).
+func IsBillError(err error) bool {
+	for _, target := range []error{ErrAmbiguousBill, ErrBillTaken, ErrNoTitle, ErrNumberConflict} {
+		if errors.Is(err, target) {
+			return true
+		}
+	}
+	var pqErr *pq.Error
+	return errors.As(err, &pqErr) && (pqErr.Code.Class() == "22" || pqErr.Code.Class() == "23")
+}
 
 // Outcome says what Write did with a bill.
 type Outcome string
@@ -75,7 +92,7 @@ func (w *Writer) Write(ctx context.Context, in Input) (Outcome, error) {
 			return err
 		}
 		next := database.CreateBillParams{
-			Title: in.Bill.Title, ChamberNumber: nullStr(in.Bill.ChamberNumber), SenateNumber: nullStr(in.Bill.SenateNumber),
+			Title: strings.TrimSpace(in.Bill.Title), ChamberNumber: nullStr(in.Bill.ChamberNumber), SenateNumber: nullStr(in.Bill.SenateNumber),
 			Kind: in.Bill.Kind, CurrentResult: "PENDIENTE", TermID: in.TermID, RawDocumentID: raw,
 			FiledAt: nullDate(in.Bill.FiledAt), Initiative: nullPtr(in.Bill.Initiative), OriginChamber: nullPtr(in.Bill.Origin),
 		}
@@ -95,6 +112,9 @@ func (w *Writer) Write(ctx context.Context, in Input) (Outcome, error) {
 		}
 		var bill database.Bill
 		if stored == nil {
+			if next.Title == "" {
+				return ErrNoTitle
+			}
 			out = Created
 			if next.CurrentStage == "" {
 				next.CurrentStage = "radicado"
