@@ -138,7 +138,8 @@ func rawDocument(ctx context.Context, q *database.Queries, in Input) (uuid.UUID,
 
 func nullStr(s string) sql.NullString { return sql.NullString{String: s, Valid: s != ""} }
 
-// findBill looks the bill up by chamber number, then senate number, within the term.
+// findBill looks the bill up by chamber number, then senate number, within the term and the
+// number series of its kind (actos legislativos are numbered apart).
 func findBill(ctx context.Context, q *database.Queries, in Input) (database.Bill, bool, error) {
 	var found []database.Bill
 	lookup := func(number string, get func(string) (database.Bill, error)) error {
@@ -154,11 +155,11 @@ func findBill(ctx context.Context, q *database.Queries, in Input) (database.Bill
 		return nil
 	}
 	err := lookup(in.Bill.ChamberNumber, func(n string) (database.Bill, error) {
-		return q.GetBillByChamberNumber(ctx, database.GetBillByChamberNumberParams{Number: n, TermID: in.TermID})
+		return q.GetBillByChamberNumber(ctx, database.GetBillByChamberNumberParams{Number: n, TermID: in.TermID, Kind: in.Bill.Kind})
 	})
 	if err == nil {
 		err = lookup(in.Bill.SenateNumber, func(n string) (database.Bill, error) {
-			return q.GetBillBySenateNumber(ctx, database.GetBillBySenateNumberParams{Number: n, TermID: in.TermID})
+			return q.GetBillBySenateNumber(ctx, database.GetBillBySenateNumberParams{Number: n, TermID: in.TermID, Kind: in.Bill.Kind})
 		})
 	}
 	if err != nil {

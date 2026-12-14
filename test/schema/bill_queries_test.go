@@ -47,11 +47,11 @@ func TestBillQueries(t *testing.T) {
 		if err != nil || byID.ID != created.ID {
 			t.Fatalf("get by id = %v, %v", byID.ID, err)
 		}
-		byChamber, err := q.GetBillByChamberNumber(ctx, database.GetBillByChamberNumberParams{Number: "10/2026C", TermID: p.term})
+		byChamber, err := q.GetBillByChamberNumber(ctx, database.GetBillByChamberNumberParams{Number: "10/2026C", TermID: p.term, Kind: "ley"})
 		if err != nil || byChamber.ID != created.ID {
 			t.Fatalf("get by chamber number = %v, %v", byChamber.ID, err)
 		}
-		bySenate, err := q.GetBillBySenateNumber(ctx, database.GetBillBySenateNumberParams{Number: "20/2026S", TermID: p.term})
+		bySenate, err := q.GetBillBySenateNumber(ctx, database.GetBillBySenateNumberParams{Number: "20/2026S", TermID: p.term, Kind: "ley"})
 		if err != nil || bySenate.ID != created.ID {
 			t.Fatalf("get by senate number = %v, %v", bySenate.ID, err)
 		}
@@ -61,11 +61,11 @@ func TestBillQueries(t *testing.T) {
 		p := newProvenance(t, db)
 		q := database.New(p.tx)
 
-		_, err := q.GetBillByChamberNumber(ctx, database.GetBillByChamberNumberParams{Number: "999/2026C", TermID: p.term})
+		_, err := q.GetBillByChamberNumber(ctx, database.GetBillByChamberNumberParams{Number: "999/2026C", TermID: p.term, Kind: "ley"})
 		if !errors.Is(err, sql.ErrNoRows) {
 			t.Fatalf("chamber: err = %v, want sql.ErrNoRows", err)
 		}
-		_, err = q.GetBillBySenateNumber(ctx, database.GetBillBySenateNumberParams{Number: "999/2026S", TermID: p.term})
+		_, err = q.GetBillBySenateNumber(ctx, database.GetBillBySenateNumberParams{Number: "999/2026S", TermID: p.term, Kind: "ley"})
 		if !errors.Is(err, sql.ErrNoRows) {
 			t.Fatalf("senate: err = %v, want sql.ErrNoRows", err)
 		}
