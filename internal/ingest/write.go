@@ -19,6 +19,9 @@ import (
 // ErrAmbiguousBill means the chamber and senate numbers belong to two different stored bills.
 var ErrAmbiguousBill = errors.New("numbers match different bills")
 
+// ErrBillTaken means the numbers match a bill that another record of the same source already describes.
+var ErrBillTaken = errors.New("bill belongs to another record of this source")
+
 // Outcome says what Write did with a bill.
 type Outcome string
 
@@ -56,12 +59,16 @@ func (w *Writer) Write(ctx context.Context, in Input) (Outcome, error) {
 		prev, err := q.GetSourceRecordHash(ctx, database.GetSourceRecordHashParams{
 			SourceID: in.SourceID, EntityType: "bill", ExternalID: strconv.Itoa(in.Bill.ExternalID),
 		})
-		if err == nil && bytes.Equal(prev.PayloadSha256, sum) {
-			out = Skipped
-			return nil
-		}
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("source record hash: %w", err)
+		}
+		linked, err := linkedBill(ctx, q, prev.EntityID)
+		if err != nil {
+			return err
+		}
+		if linked != nil && bytes.Equal(prev.PayloadSha256, sum) {
+			out = Skipped
+			return nil
 		}
 		raw, err := rawDocument(ctx, q, in)
 		if err != nil {
@@ -82,12 +89,12 @@ func (w *Writer) Write(ctx context.Context, in Input) (Outcome, error) {
 		if latest, ok := latestStage(in.Bill.Events); ok {
 			next.CurrentStage = latest
 		}
-		stored, found, err := findBill(ctx, q, in)
+		stored, err := findBill(ctx, q, in, linked)
 		if err != nil {
 			return err
 		}
 		var bill database.Bill
-		if !found {
+		if stored == nil {
 			out = Created
 			if next.CurrentStage == "" {
 				next.CurrentStage = "radicado"
@@ -96,7 +103,7 @@ func (w *Writer) Write(ctx context.Context, in Input) (Outcome, error) {
 		} else {
 			out = Updated
 			var upd database.UpdateBillParams
-			if upd, err = Merge(stored, next); err == nil {
+			if upd, err = Merge(*stored, next); err == nil {
 				bill, err = q.UpdateBill(ctx, upd)
 			}
 		}
@@ -138,40 +145,65 @@ func rawDocument(ctx context.Context, q *database.Queries, in Input) (uuid.UUID,
 
 func nullStr(s string) sql.NullString { return sql.NullString{String: s, Valid: s != ""} }
 
-// findBill looks the bill up by chamber number, then senate number, within the term and the
-// number series of its kind (actos legislativos are numbered apart).
-func findBill(ctx context.Context, q *database.Queries, in Input) (database.Bill, bool, error) {
-	var found []database.Bill
+// linkedBill is the bill the source record points to; nil when there is none or it was deleted.
+func linkedBill(ctx context.Context, q *database.Queries, id uuid.NullUUID) (*database.Bill, error) {
+	if !id.Valid {
+		return nil, nil
+	}
+	b, err := q.GetBillByID(ctx, id.UUID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("linked bill: %w", err)
+	}
+	return &b, nil
+}
+
+// findBill returns the stored bill to update, nil when there is none: the linked bill, else the one
+// with the same chamber or senate number within the term and the number series of its kind (actos
+// legislativos are numbered apart). The numbers must not point to any other bill.
+func findBill(ctx context.Context, q *database.Queries, in Input, linked *database.Bill) (*database.Bill, error) {
+	match := linked
 	lookup := func(number string, get func(string) (database.Bill, error)) error {
 		if number == "" {
 			return nil
 		}
 		b, err := get(number)
-		if err == nil {
-			found = append(found, b)
-		} else if !errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
 			return fmt.Errorf("find bill: %w", err)
 		}
+		if match != nil && match.ID != b.ID {
+			return ErrAmbiguousBill
+		}
+		match = &b
 		return nil
 	}
 	err := lookup(in.Bill.ChamberNumber, func(n string) (database.Bill, error) {
 		return q.GetBillByChamberNumber(ctx, database.GetBillByChamberNumberParams{Number: n, TermID: in.TermID, Kind: in.Bill.Kind})
 	})
-	if err == nil {
-		err = lookup(in.Bill.SenateNumber, func(n string) (database.Bill, error) {
-			return q.GetBillBySenateNumber(ctx, database.GetBillBySenateNumberParams{Number: n, TermID: in.TermID, Kind: in.Bill.Kind})
-		})
-	}
 	if err != nil {
-		return database.Bill{}, false, err
+		return nil, err
 	}
-	if len(found) == 2 && found[0].ID != found[1].ID {
-		return database.Bill{}, false, ErrAmbiguousBill
+	err = lookup(in.Bill.SenateNumber, func(n string) (database.Bill, error) {
+		return q.GetBillBySenateNumber(ctx, database.GetBillBySenateNumberParams{Number: n, TermID: in.TermID, Kind: in.Bill.Kind})
+	})
+	if err != nil || match == nil || linked != nil {
+		return match, err
 	}
-	if len(found) == 0 {
-		return database.Bill{}, false, nil
+	taken, err := q.EntityHasOtherRecord(ctx, database.EntityHasOtherRecordParams{
+		SourceID: in.SourceID, EntityType: "bill", EntityID: match.ID, ExternalID: strconv.Itoa(in.Bill.ExternalID),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("other source record: %w", err)
 	}
-	return found[0], true, nil
+	if taken {
+		return nil, ErrBillTaken
+	}
+	return match, nil
 }
 
 // latestStage picks the stage of the newest event. Sources list events newest first, so order is not trusted.

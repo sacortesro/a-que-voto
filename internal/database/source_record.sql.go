@@ -13,6 +13,33 @@ import (
 	"github.com/google/uuid"
 )
 
+const entityHasOtherRecord = `-- name: EntityHasOtherRecord :one
+SELECT EXISTS (
+  SELECT 1 FROM source_record
+  WHERE source_id = $1 AND entity_type = $2
+    AND entity_id = $3::uuid AND external_id <> $4
+)
+`
+
+type EntityHasOtherRecordParams struct {
+	SourceID   int16
+	EntityType string
+	EntityID   uuid.UUID
+	ExternalID string
+}
+
+func (q *Queries) EntityHasOtherRecord(ctx context.Context, arg EntityHasOtherRecordParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, entityHasOtherRecord,
+		arg.SourceID,
+		arg.EntityType,
+		arg.EntityID,
+		arg.ExternalID,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const getSourceRecordHash = `-- name: GetSourceRecordHash :one
 SELECT payload_sha256, entity_id
 FROM source_record

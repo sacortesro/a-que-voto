@@ -211,6 +211,38 @@ func TestWriteSameNumberInBothSeries(t *testing.T) {
 	}
 }
 
+// The source record, not the number, says which stored bill a source's bill is.
+func TestWriteFollowsTheSourceRecord(t *testing.T) {
+	e := setup(t)
+	write := func(b ingest.Bill, want ingest.Outcome, wantErr error) {
+		t.Helper()
+		if got, err := e.w.Write(e.ctx, e.input(b)); got != want || !errors.Is(err, wantErr) {
+			t.Fatalf("Write = %q, %v; want %q, %v", got, err, want, wantErr)
+		}
+		if n := e.count(t, `SELECT count(*) FROM bill WHERE raw_document_id IN (SELECT id FROM raw_document WHERE source_id = $1)`, e.source); n != 1 {
+			t.Fatalf("%d bills stored, want 1", n)
+		}
+	}
+	b := newBill()
+	write(b, ingest.Created, nil)
+
+	b.Kind = "acto_legislativo" // the other number series: only the record finds the bill
+	write(b, ingest.Updated, nil)
+
+	renumbered := b
+	renumbered.ChamberNumber = newBill().ChamberNumber
+	write(renumbered, "", ingest.ErrNumberConflict)
+
+	other := b
+	other.ExternalID, other.Title = b.ExternalID+1, "Otro titulo"
+	write(other, "", ingest.ErrBillTaken)
+
+	if _, err := e.db.Exec(`DELETE FROM bill WHERE chamber_number = $1`, b.ChamberNumber); err != nil {
+		t.Fatal(err)
+	}
+	write(b, ingest.Created, nil) // unchanged at the source, but gone here
+}
+
 func TestWriteAmbiguousNumbers(t *testing.T) {
 	e := setup(t)
 	a, b := newBill(), newBill()
@@ -225,6 +257,11 @@ func TestWriteAmbiguousNumbers(t *testing.T) {
 	both.ExternalID, both.ChamberNumber, both.SenateNumber = 3, a.ChamberNumber, b.SenateNumber
 	if got, err := e.w.Write(e.ctx, e.input(both)); !errors.Is(err, ingest.ErrAmbiguousBill) || got != "" {
 		t.Fatalf("Write = %q, %v; want empty outcome and ErrAmbiguousBill", got, err)
+	}
+
+	a.ChamberNumber, a.SenateNumber = "", b.SenateNumber // renumbered to the number of another bill
+	if _, err := e.w.Write(e.ctx, e.input(a)); !errors.Is(err, ingest.ErrAmbiguousBill) {
+		t.Fatalf("Write = %v; want ErrAmbiguousBill", err)
 	}
 }
 
