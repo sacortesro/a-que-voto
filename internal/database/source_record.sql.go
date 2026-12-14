@@ -41,7 +41,9 @@ func (q *Queries) EntityHasOtherRecord(ctx context.Context, arg EntityHasOtherRe
 }
 
 const getSourceRecordHash = `-- name: GetSourceRecordHash :one
-SELECT payload_sha256, entity_id
+SELECT payload_sha256, entity_id,
+  COALESCE(payload->>'ChamberNumber', '')::text AS chamber_number,
+  COALESCE(payload->>'SenateNumber', '')::text AS senate_number
 FROM source_record
 WHERE source_id = $1 AND entity_type = $2 AND external_id = $3
 `
@@ -55,12 +57,20 @@ type GetSourceRecordHashParams struct {
 type GetSourceRecordHashRow struct {
 	PayloadSha256 []byte
 	EntityID      uuid.NullUUID
+	ChamberNumber string
+	SenateNumber  string
 }
 
+// The numbers are those of a bill payload (ingest.Bill), empty when the source gave none.
 func (q *Queries) GetSourceRecordHash(ctx context.Context, arg GetSourceRecordHashParams) (GetSourceRecordHashRow, error) {
 	row := q.db.QueryRowContext(ctx, getSourceRecordHash, arg.SourceID, arg.EntityType, arg.ExternalID)
 	var i GetSourceRecordHashRow
-	err := row.Scan(&i.PayloadSha256, &i.EntityID)
+	err := row.Scan(
+		&i.PayloadSha256,
+		&i.EntityID,
+		&i.ChamberNumber,
+		&i.SenateNumber,
+	)
 	return i, err
 }
 

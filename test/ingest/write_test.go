@@ -282,9 +282,11 @@ func TestWriteFollowsTheSourceRecord(t *testing.T) {
 	b.Kind = "acto_legislativo" // the other number series: only the record finds the bill
 	write(b, ingest.Updated, nil)
 
-	renumbered := b
-	renumbered.ChamberNumber = newBill().ChamberNumber
-	write(renumbered, "", ingest.ErrNumberConflict)
+	b.ChamberNumber = newBill().ChamberNumber // the source corrects the number it gave
+	write(b, ingest.Updated, nil)
+	if n := e.count(t, `SELECT count(*) FROM bill WHERE chamber_number = $1`, b.ChamberNumber); n != 1 {
+		t.Fatalf("%d bills with the corrected number, want 1", n)
+	}
 
 	other := b
 	other.ExternalID, other.Title = b.ExternalID+1, "Otro titulo"
@@ -294,6 +296,28 @@ func TestWriteFollowsTheSourceRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(b, ingest.Created, nil) // unchanged at the source, but gone here
+}
+
+// A source may correct only the number it gave: one that another source gave is a conflict.
+func TestWriteNumberOfAnotherSource(t *testing.T) {
+	other := setup(t)
+	e := setup(t) // cleaned up first: the bill ends on its raw document
+	b := newBill()
+	if _, err := other.w.Write(other.ctx, other.input(b)); err != nil {
+		t.Fatal(err)
+	}
+	b.SenateNumber = fmt.Sprintf("%d/2026S", 100000+rand.Intn(900000))
+	if got, err := e.w.Write(e.ctx, e.input(b)); err != nil || got != ingest.Updated {
+		t.Fatalf("Write = %q, %v; want updated", got, err)
+	}
+	b.ChamberNumber = "" // known only from the other source
+	if got, err := e.w.Write(e.ctx, e.input(b)); err != nil || got != ingest.Updated {
+		t.Fatalf("Write = %q, %v; want updated", got, err)
+	}
+	b.ChamberNumber = newBill().ChamberNumber
+	if got, err := e.w.Write(e.ctx, e.input(b)); !errors.Is(err, ingest.ErrNumberConflict) || !ingest.IsBillError(err) || got != "" {
+		t.Fatalf("Write = %q, %v; want ErrNumberConflict", got, err)
+	}
 }
 
 func TestWriteAmbiguousNumbers(t *testing.T) {

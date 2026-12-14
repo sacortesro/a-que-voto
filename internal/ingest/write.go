@@ -123,7 +123,7 @@ func (w *Writer) Write(ctx context.Context, in Input) (Outcome, error) {
 		} else {
 			out = Updated
 			var upd database.UpdateBillParams
-			if upd, err = Merge(*stored, next); err == nil {
+			if upd, err = Merge(*stored, next, prev); err == nil {
 				bill, err = q.UpdateBill(ctx, upd)
 			}
 		}

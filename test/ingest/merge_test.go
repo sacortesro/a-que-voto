@@ -24,7 +24,7 @@ func TestMerge(t *testing.T) {
 	}
 
 	t.Run("empty source never overwrites stored", func(t *testing.T) {
-		got, err := ingest.Merge(stored, database.CreateBillParams{Kind: "acto_legislativo"})
+		got, err := ingest.Merge(stored, database.CreateBillParams{Kind: "acto_legislativo"}, database.GetSourceRecordHashRow{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -47,7 +47,7 @@ func TestMerge(t *testing.T) {
 			CurrentStage:        "radicado",
 			LegislatureFilingID: sql.NullInt16{Int16: 8, Valid: true},
 		}
-		got, err := ingest.Merge(stored, next)
+		got, err := ingest.Merge(stored, next, database.GetSourceRecordHashRow{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -61,13 +61,20 @@ func TestMerge(t *testing.T) {
 	})
 
 	t.Run("numbers", func(t *testing.T) {
-		got, err := ingest.Merge(stored, database.CreateBillParams{Kind: "ley", ChamberNumber: ns("1/2026C"), SenateNumber: ns("9/2026S")})
+		got, err := ingest.Merge(stored, database.CreateBillParams{Kind: "ley", ChamberNumber: ns("1/2026C"), SenateNumber: ns("9/2026S")}, database.GetSourceRecordHashRow{})
 		if err != nil || got.SenateNumber != ns("9/2026S") || got.ChamberNumber != ns("1/2026C") {
 			t.Errorf("fill null: %+v, %v", got, err)
 		}
-		_, err = ingest.Merge(stored, database.CreateBillParams{Kind: "ley", ChamberNumber: ns("2/2026C")})
+		_, err = ingest.Merge(stored, database.CreateBillParams{Kind: "ley", ChamberNumber: ns("2/2026C")}, database.GetSourceRecordHashRow{SenateNumber: "1/2026C"})
 		if !errors.Is(err, ingest.ErrNumberConflict) {
 			t.Errorf("err = %v, want ErrNumberConflict", err)
+		}
+		both := stored
+		both.SenateNumber = ns("9/2026S")
+		next := database.CreateBillParams{Kind: "ley", ChamberNumber: ns("2/2026C"), SenateNumber: ns("8/2026S")}
+		got, err = ingest.Merge(both, next, database.GetSourceRecordHashRow{ChamberNumber: "1/2026C", SenateNumber: "9/2026S"})
+		if err != nil || got.ChamberNumber != next.ChamberNumber || got.SenateNumber != next.SenateNumber {
+			t.Errorf("corrected by the source that gave them: %+v, %v", got, err)
 		}
 	})
 }
