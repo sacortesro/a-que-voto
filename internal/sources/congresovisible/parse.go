@@ -36,8 +36,9 @@ func pageProps[T any](page []byte) (*T, error) {
 	return env.Props.PageProps, nil
 }
 
-// ParseBillList parses a bill list page.
-func ParseBillList(page []byte) ([]ListItem, error) {
+// ParseBillList parses a bill list page into its bills and the total number of bills in the list.
+// A page without bills returns ErrNoRecords together with the total; a missing total is ErrMissingKey.
+func ParseBillList(page []byte) ([]ListItem, int, error) {
 	p, err := pageProps[struct {
 		Items *[]struct {
 			ID           int `json:"id"`
@@ -46,24 +47,28 @@ func ParseBillList(page []byte) ([]ListItem, error) {
 				StartYear int `json:"fechaInicio"`
 			} `json:"cuatrienio"`
 		} `json:"ListProyectos"`
+		Total *int `json:"TotalProyectos"`
 	}](page)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if p.Items == nil {
-		return nil, fmt.Errorf("%w: ListProyectos", ErrMissingKey)
+		return nil, 0, fmt.Errorf("%w: ListProyectos", ErrMissingKey)
+	}
+	if p.Total == nil || *p.Total < 0 {
+		return nil, 0, fmt.Errorf("%w: TotalProyectos", ErrMissingKey)
 	}
 	if len(*p.Items) == 0 {
-		return nil, ErrNoRecords
+		return nil, *p.Total, ErrNoRecords
 	}
 	items := make([]ListItem, len(*p.Items))
 	for i, it := range *p.Items {
 		if it.Cuatrienio == nil {
-			return nil, fmt.Errorf("%w: cuatrienio of bill %d", ErrMissingKey, it.ID)
+			return nil, 0, fmt.Errorf("%w: cuatrienio of bill %d", ErrMissingKey, it.ID)
 		}
 		items[i] = ListItem{ID: it.ID, CuatrienioID: it.CuatrienioID, CuatrienioStartYear: it.Cuatrienio.StartYear}
 	}
-	return items, nil
+	return items, *p.Total, nil
 }
 
 type named struct {

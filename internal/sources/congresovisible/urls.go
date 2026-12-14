@@ -21,9 +21,9 @@ func CVCuatrienioID(termStartYear int) (int, error) {
 	return id, nil
 }
 
-// ListURL is page n of the bill list of one cuatrienio, 100 rows per page.
-func ListURL(base string, page, cuatrienioID int) string {
-	return fmt.Sprintf("%s/proyectos-de-ley/?page=%d&rows=100&cuatrienio=%d", strings.TrimRight(base, "/"), page, cuatrienioID)
+// ListURL is page n of the bill list of one cuatrienio, with the given rows per page.
+func ListURL(base string, page, rows, cuatrienioID int) string {
+	return fmt.Sprintf("%s/proyectos-de-ley/?page=%d&rows=%d&cuatrienio=%d", strings.TrimRight(base, "/"), page, rows, cuatrienioID)
 }
 
 // DetailURL is the detail page of one bill.
