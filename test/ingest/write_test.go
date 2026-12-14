@@ -217,7 +217,7 @@ func TestWriteStageFollowsTheTimeline(t *testing.T) {
 		{"a source withdraws the newest event", other, false, []ingest.StageEvent{event("radicado", 2)}, "publicado"},
 		{"a newer event of an earlier stage", e, false, []ingest.StageEvent{event("publicado", 6), event("radicado", 7)}, "radicado"},
 	} {
-		b.Events, b.PartialTimeline = step.events, step.partial
+		b.Events, b.PartialEvents = step.events, step.partial
 		if _, err := step.env.w.Write(step.env.ctx, step.env.input(b)); err != nil {
 			t.Fatalf("%s: %v", step.name, err)
 		}
@@ -291,12 +291,20 @@ func TestWriteRemovesWhatTheSourceCorrected(t *testing.T) {
 		t.Errorf("after a correction:\n got  %s\n want %s", got, want)
 	}
 
-	partial := fill("Luis Díaz", 3, "https://example.test/c.pdf") // an event lost its date: what is missing may still be listed
-	partial.PartialTimeline = true
+	// What is missing from a partial list may still be at the source; the other list is still cleaned.
+	partial := fill("Luis Díaz", 3, "https://example.test/c.pdf")
+	partial.PartialDocuments = true
 	write(e, partial)
-	want = "Ana Gómez,Luis Díaz,Otra Fuente | 2,3,9 | https://example.test/b.pdf,https://example.test/c.pdf,https://other.test/x.pdf"
+	want = "Ana Gómez,Luis Díaz,Otra Fuente | 3,9 | https://example.test/b.pdf,https://example.test/c.pdf,https://other.test/x.pdf"
 	if got := children(); got != want {
-		t.Errorf("after a partial timeline:\n got  %s\n want %s", got, want)
+		t.Errorf("after partial documents:\n got  %s\n want %s", got, want)
+	}
+	partial = fill("Luis Díaz", 4, "https://example.test/c.pdf")
+	partial.PartialEvents = true
+	write(e, partial)
+	want = "Ana Gómez,Luis Díaz,Otra Fuente | 3,4,9 | https://example.test/c.pdf,https://other.test/x.pdf"
+	if got := children(); got != want {
+		t.Errorf("after partial events:\n got  %s\n want %s", got, want)
 	}
 
 	b.Authors, b.Events, b.Documents = nil, nil, nil // an empty list says nothing: it never erases

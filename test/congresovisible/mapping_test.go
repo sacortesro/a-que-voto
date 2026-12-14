@@ -173,12 +173,25 @@ func TestMapEdgeCases(t *testing.T) {
 		}
 	}
 
-	// Only a dateless event we would have stored makes the timeline partial.
-	for state, want := range map[string]bool{"Radicado": true, "Publicada Ponencia Primer Debate": true, "Estado desconocido": false} {
+	// What the site lists but cannot be stored makes its list partial; routine gaps do not.
+	dated := day(2026, 7, 20)
+	for _, c := range []struct {
+		name              string
+		event             cv.Event
+		events, documents bool
+	}{
+		{"stage without a date", cv.Event{State: "Radicado"}, true, true},
+		{"ponencia without a date", cv.Event{State: "Publicada Ponencia Primer Debate"}, false, true},
+		{"unknown state without a date", cv.Event{State: "Estado desconocido"}, false, false},
+		{"number without a link", cv.Event{Date: dated, State: "Radicado", GazetteText: "7/26", GazetteURL: " "}, false, true},
+		{"no gazette", cv.Event{Date: dated, State: "Radicado", GazetteText: " "}, false, false},
+		{"link", cv.Event{Date: dated, State: "Radicado", GazetteText: "7/26", GazetteURL: "a.pdf"}, false, false},
+		{"unknown state with a number", cv.Event{Date: dated, State: "Estado desconocido", GazetteText: "7/26"}, false, false},
+	} {
 		d = base
-		d.Events = []cv.Event{{State: state}}
-		if got, err := cv.Map(d, ""); err != nil || got.PartialTimeline != want {
-			t.Errorf("dateless %q: partial = %v, %v; want %v", state, got.PartialTimeline, err, want)
+		d.Events = []cv.Event{c.event, {State: "Estado desconocido"}} // a later event never clears it
+		if got, err := cv.Map(d, ""); err != nil || got.PartialEvents != c.events || got.PartialDocuments != c.documents {
+			t.Errorf("%s: partial events %v, documents %v, %v; want %v, %v", c.name, got.PartialEvents, got.PartialDocuments, err, c.events, c.documents)
 		}
 	}
 

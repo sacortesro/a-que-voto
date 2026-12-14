@@ -108,9 +108,8 @@ func Map(d Detail, docBase string) (ingest.Bill, error) {
 		key := names.Normalize(e.State)
 		if e.Date.IsZero() {
 			b.Skipped = append(b.Skipped, e.State+" (no date)")
-			if stages[key] != "" || docKinds[key] != "" {
-				b.PartialTimeline = true
-			}
+			b.PartialEvents = b.PartialEvents || stages[key] != ""
+			b.PartialDocuments = b.PartialDocuments || docKinds[key] != ""
 			continue
 		}
 		if stage, ok := stages[key]; ok {
@@ -131,6 +130,8 @@ func Map(d Detail, docBase string) (ingest.Bill, error) {
 				} else {
 					old.GazetteNumber = cmp.Or(old.GazetteNumber, doc.GazetteNumber)
 				}
+			} else if strings.TrimSpace(e.GazetteText) != "" {
+				b.PartialDocuments = true // a number without its link; with neither there is no gazette
 			}
 		}
 	}
