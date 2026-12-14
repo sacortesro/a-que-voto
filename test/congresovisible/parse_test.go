@@ -27,9 +27,12 @@ func wrap(json string) []byte {
 func day(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 0, 0, 0, 0, time.UTC) }
 
 func TestParseBillList(t *testing.T) {
-	got, err := cv.ParseBillList(page(t, "list.json"))
+	got, total, err := cv.ParseBillList(page(t, "list.json"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if total != 841 {
+		t.Errorf("total = %d, want 841", total)
 	}
 	want := []cv.ListItem{{ID: 15371, CuatrienioID: 10, CuatrienioStartYear: 2026}, {ID: 15372, CuatrienioID: 10, CuatrienioStartYear: 2026}, {ID: 15373, CuatrienioID: 10, CuatrienioStartYear: 2026}}
 	if !reflect.DeepEqual(got, want) {
@@ -43,16 +46,19 @@ func TestParseBillListErrors(t *testing.T) {
 		page []byte
 		want error
 	}{
-		{"empty page", wrap(`{"props":{"pageProps":{"ListProyectos":[]}}}`), cv.ErrNoRecords},
+		{"empty page", wrap(`{"props":{"pageProps":{"ListProyectos":[],"TotalProyectos":0}}}`), cv.ErrNoRecords},
+		{"no total", wrap(`{"props":{"pageProps":{"ListProyectos":[{"id":1,"cuatrienio_id":10,"cuatrienio":{"fechaInicio":2026}}]}}}`), cv.ErrMissingKey},
+		{"empty page without total", wrap(`{"props":{"pageProps":{"ListProyectos":[]}}}`), cv.ErrMissingKey},
+		{"negative total", wrap(`{"props":{"pageProps":{"ListProyectos":[],"TotalProyectos":-1}}}`), cv.ErrMissingKey},
 		{"no list key", wrap(`{"props":{"pageProps":{}}}`), cv.ErrMissingKey},
 		{"no pageProps", wrap(`{"props":{}}`), cv.ErrMissingKey},
-		{"null list", wrap(`{"props":{"pageProps":{"ListProyectos":null}}}`), cv.ErrMissingKey},
-		{"item without cuatrienio", wrap(`{"props":{"pageProps":{"ListProyectos":[{"id":1,"cuatrienio_id":10}]}}}`), cv.ErrMissingKey},
+		{"null list", wrap(`{"props":{"pageProps":{"ListProyectos":null,"TotalProyectos":1}}}`), cv.ErrMissingKey},
+		{"item without cuatrienio", wrap(`{"props":{"pageProps":{"ListProyectos":[{"id":1,"cuatrienio_id":10}],"TotalProyectos":1}}}`), cv.ErrMissingKey},
 		{"no next data", []byte(`<html></html>`), nil},
 		{"invalid json", wrap(`{"props":`), nil},
 	}
 	for _, c := range cases {
-		_, err := cv.ParseBillList(c.page)
+		_, _, err := cv.ParseBillList(c.page)
 		if err == nil || (c.want != nil && !errors.Is(err, c.want)) {
 			t.Errorf("%s: err = %v", c.name, err)
 		}

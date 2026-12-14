@@ -8,7 +8,7 @@ import (
 
 func TestURLs(t *testing.T) {
 	for _, base := range []string{"https://cv.example", "https://cv.example/"} {
-		if got, want := cv.ListURL(base, 3, 10), "https://cv.example/proyectos-de-ley/?page=3&rows=100&cuatrienio=10"; got != want {
+		if got, want := cv.ListURL(base, 3, 15, 10), "https://cv.example/proyectos-de-ley/?page=3&rows=15&cuatrienio=10"; got != want {
 			t.Errorf("list: %s", got)
 		}
 		if got, want := cv.DetailURL(base, 15375), "https://cv.example/proyectos-de-ley/proyecto/15375/"; got != want {
