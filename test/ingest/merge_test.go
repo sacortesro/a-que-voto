@@ -52,11 +52,11 @@ func TestMerge(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got.Title != "new" || got.Initiative != next.Initiative || got.OriginChamber != next.OriginChamber ||
-			got.FiledAt != next.FiledAt || got.LegislatureFilingID != next.LegislatureFilingID || got.CurrentStage != "radicado" {
+			got.FiledAt != next.FiledAt || got.LegislatureFilingID != next.LegislatureFilingID {
 			t.Errorf("not updated: %+v", got)
 		}
-		if got.CurrentResult != "APROBADO" {
-			t.Errorf("result = %q, want kept", got.CurrentResult)
+		if got.CurrentStage != "publicado" || got.CurrentResult != "APROBADO" {
+			t.Errorf("stage/result = %q/%q, want kept", got.CurrentStage, got.CurrentResult)
 		}
 	})
 

@@ -180,6 +180,26 @@ func (q *Queries) GetBillBySenateNumber(ctx context.Context, arg GetBillBySenate
 	return i, err
 }
 
+const setBillStageFromEvents = `-- name: SetBillStageFromEvents :exec
+UPDATE bill b
+SET current_stage = e.stage
+FROM (
+  SELECT ev.stage FROM bill_stage_event ev
+  JOIN stage s ON s.slug = ev.stage
+  WHERE ev.bill_id = $1 AND ev.occurred_at IS NOT NULL
+  ORDER BY ev.occurred_at DESC, s.sort_order DESC
+  LIMIT 1
+) e
+WHERE b.id = $1 AND b.current_stage <> e.stage
+`
+
+// Sets the current stage to that of the newest stored event, whichever source gave it. On the same
+// day the later stage of the process wins. Without dated events the stage stays as it is.
+func (q *Queries) SetBillStageFromEvents(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.ExecContext(ctx, setBillStageFromEvents, id)
+	return err
+}
+
 const updateBill = `-- name: UpdateBill :one
 UPDATE bill
 SET title = $1,

@@ -33,3 +33,17 @@ SET title = sqlc.arg(title),
     raw_document_id = sqlc.arg(raw_document_id)
 WHERE id = sqlc.arg(id)
 RETURNING *;
+
+-- name: SetBillStageFromEvents :exec
+-- Sets the current stage to that of the newest stored event, whichever source gave it. On the same
+-- day the later stage of the process wins. Without dated events the stage stays as it is.
+UPDATE bill b
+SET current_stage = e.stage
+FROM (
+  SELECT ev.stage FROM bill_stage_event ev
+  JOIN stage s ON s.slug = ev.stage
+  WHERE ev.bill_id = sqlc.arg(id) AND ev.occurred_at IS NOT NULL
+  ORDER BY ev.occurred_at DESC, s.sort_order DESC
+  LIMIT 1
+) e
+WHERE b.id = sqlc.arg(id) AND b.current_stage <> e.stage;

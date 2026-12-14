@@ -189,6 +189,48 @@ func TestWriteKeepsStageWithoutEvents(t *testing.T) {
 	}
 }
 
+// The current stage is that of the newest stored event of any source, not of the page just fetched.
+func TestWriteStageFollowsTheTimeline(t *testing.T) {
+	other := setup(t)
+	e := setup(t) // cleaned up first: the bill ends on its raw document
+	b := newBill()
+	event := func(stage string, d int) ingest.StageEvent {
+		return ingest.StageEvent{Stage: stage, OccurredAt: time.Date(2026, 8, d, 0, 0, 0, 0, time.UTC)}
+	}
+	neighbour := newBill() // its newer event must not move b
+	neighbour.Events = []ingest.StageEvent{event("archivado", 28)}
+	if _, err := e.w.Write(e.ctx, e.input(neighbour)); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		name    string
+		env     *env
+		partial bool
+		events  []ingest.StageEvent
+		want    string
+	}{
+		{"one day, two stages: the later in the process", e, false, []ingest.StageEvent{event("radicado", 5), event("publicado", 5)}, "publicado"},
+		{"the newest event lost its date", e, true, []ingest.StageEvent{event("radicado", 1)}, "publicado"},
+		{"another source is behind", other, false, []ingest.StageEvent{event("radicado", 2)}, "publicado"},
+		{"another source is ahead", other, false, []ingest.StageEvent{event("primer_debate", 9)}, "primer_debate"},
+		{"the first source is behind now", e, false, []ingest.StageEvent{event("publicado", 6)}, "primer_debate"},
+		{"a source withdraws the newest event", other, false, []ingest.StageEvent{event("radicado", 2)}, "publicado"},
+		{"a newer event of an earlier stage", e, false, []ingest.StageEvent{event("publicado", 6), event("radicado", 7)}, "radicado"},
+	} {
+		b.Events, b.PartialTimeline = step.events, step.partial
+		if _, err := step.env.w.Write(step.env.ctx, step.env.input(b)); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		var got string
+		if err := e.db.QueryRow(`SELECT current_stage FROM bill WHERE chamber_number = $1`, b.ChamberNumber).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != step.want {
+			t.Errorf("%s: stage = %q, want %q", step.name, got, step.want)
+		}
+	}
+}
+
 // Congress numbers actos legislativos apart from the other kinds, so one number can name two bills.
 func TestWriteSameNumberInBothSeries(t *testing.T) {
 	e := setup(t)
