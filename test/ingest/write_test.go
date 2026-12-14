@@ -189,6 +189,28 @@ func TestWriteKeepsStageWithoutEvents(t *testing.T) {
 	}
 }
 
+// Congress numbers actos legislativos apart from the other kinds, so one number can name two bills.
+func TestWriteSameNumberInBothSeries(t *testing.T) {
+	e := setup(t)
+	for _, number := range []struct{ chamber, senate string }{
+		{fmt.Sprintf("%d/2026C", 100000+rand.Intn(900000)), ""},
+		{"", fmt.Sprintf("%d/2026S", 100000+rand.Intn(900000))},
+	} {
+		ley, acto := newBill(), newBill()
+		ley.ChamberNumber, ley.SenateNumber = number.chamber, number.senate
+		acto.ChamberNumber, acto.SenateNumber, acto.Kind = number.chamber, number.senate, "acto_legislativo"
+		for _, b := range []ingest.Bill{ley, acto} {
+			if got, err := e.w.Write(e.ctx, e.input(b)); err != nil || got != ingest.Created {
+				t.Fatalf("%s %v: Write = %v, %v; want created", b.Kind, number, got, err)
+			}
+		}
+		ley.Kind = "ley_estatutaria" // same series: a corrected kind is still the same bill
+		if got, err := e.w.Write(e.ctx, e.input(ley)); err != nil || got != ingest.Updated {
+			t.Fatalf("corrected kind %v: Write = %v, %v; want updated", number, got, err)
+		}
+	}
+}
+
 func TestWriteAmbiguousNumbers(t *testing.T) {
 	e := setup(t)
 	a, b := newBill(), newBill()

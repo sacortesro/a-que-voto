@@ -77,15 +77,17 @@ func (q *Queries) CreateBill(ctx context.Context, arg CreateBillParams) (Bill, e
 const getBillByChamberNumber = `-- name: GetBillByChamberNumber :one
 SELECT id, title, title_norm, chamber_number, senate_number, kind, initiative, origin_chamber, filed_at, current_stage, current_result, term_id, legislature_filing_id, created_at, created_by, updated_at, updated_by, raw_document_id FROM bill
 WHERE chamber_number = $1::text AND term_id = $2
+  AND (kind = 'acto_legislativo') = ($3::text = 'acto_legislativo')
 `
 
 type GetBillByChamberNumberParams struct {
 	Number string
 	TermID int16
+	Kind   string
 }
 
 func (q *Queries) GetBillByChamberNumber(ctx context.Context, arg GetBillByChamberNumberParams) (Bill, error) {
-	row := q.db.QueryRowContext(ctx, getBillByChamberNumber, arg.Number, arg.TermID)
+	row := q.db.QueryRowContext(ctx, getBillByChamberNumber, arg.Number, arg.TermID, arg.Kind)
 	var i Bill
 	err := row.Scan(
 		&i.ID,
@@ -143,15 +145,17 @@ func (q *Queries) GetBillByID(ctx context.Context, id uuid.UUID) (Bill, error) {
 const getBillBySenateNumber = `-- name: GetBillBySenateNumber :one
 SELECT id, title, title_norm, chamber_number, senate_number, kind, initiative, origin_chamber, filed_at, current_stage, current_result, term_id, legislature_filing_id, created_at, created_by, updated_at, updated_by, raw_document_id FROM bill
 WHERE senate_number = $1::text AND term_id = $2
+  AND (kind = 'acto_legislativo') = ($3::text = 'acto_legislativo')
 `
 
 type GetBillBySenateNumberParams struct {
 	Number string
 	TermID int16
+	Kind   string
 }
 
 func (q *Queries) GetBillBySenateNumber(ctx context.Context, arg GetBillBySenateNumberParams) (Bill, error) {
-	row := q.db.QueryRowContext(ctx, getBillBySenateNumber, arg.Number, arg.TermID)
+	row := q.db.QueryRowContext(ctx, getBillBySenateNumber, arg.Number, arg.TermID, arg.Kind)
 	var i Bill
 	err := row.Scan(
 		&i.ID,

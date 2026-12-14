@@ -10,11 +10,13 @@ SELECT * FROM bill WHERE id = $1;
 
 -- name: GetBillByChamberNumber :one
 SELECT * FROM bill
-WHERE chamber_number = sqlc.arg(number)::text AND term_id = sqlc.arg(term_id);
+WHERE chamber_number = sqlc.arg(number)::text AND term_id = sqlc.arg(term_id)
+  AND (kind = 'acto_legislativo') = (sqlc.arg(kind)::text = 'acto_legislativo');
 
 -- name: GetBillBySenateNumber :one
 SELECT * FROM bill
-WHERE senate_number = sqlc.arg(number)::text AND term_id = sqlc.arg(term_id);
+WHERE senate_number = sqlc.arg(number)::text AND term_id = sqlc.arg(term_id)
+  AND (kind = 'acto_legislativo') = (sqlc.arg(kind)::text = 'acto_legislativo');
 
 -- name: UpdateBill :one
 UPDATE bill
