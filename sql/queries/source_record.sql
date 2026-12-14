@@ -11,6 +11,16 @@ SET payload = EXCLUDED.payload,
 RETURNING *;
 
 -- name: GetSourceRecordHash :one
-SELECT payload_sha256, entity_id
+-- The numbers are those of a bill payload (ingest.Bill), empty when the source gave none.
+SELECT payload_sha256, entity_id,
+  COALESCE(payload->>'ChamberNumber', '')::text AS chamber_number,
+  COALESCE(payload->>'SenateNumber', '')::text AS senate_number
 FROM source_record
 WHERE source_id = $1 AND entity_type = $2 AND external_id = $3;
+
+-- name: EntityHasOtherRecord :one
+SELECT EXISTS (
+  SELECT 1 FROM source_record
+  WHERE source_id = sqlc.arg(source_id) AND entity_type = sqlc.arg(entity_type)
+    AND entity_id = sqlc.arg(entity_id)::uuid AND external_id <> sqlc.arg(external_id)
+);

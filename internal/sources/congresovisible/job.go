@@ -30,7 +30,7 @@ const (
 	DefaultPage = 1
 	DefaultRows = 15
 
-	mapperVersion    = "cv-bills/1"
+	mapperVersion    = "cv-bills/2"
 	maxFetchFailures = 5 // consecutive detail fetch failures that end the run
 	maxWriteFailures = 5 // consecutive infrastructure write failures that end the run
 )
@@ -201,7 +201,7 @@ func (j *BillsJob) write(ctx context.Context, w *ingest.Writer, in ingest.Input,
 	sum := sha256.Sum256(page.Body)
 	in.PageURL, in.PageSHA256, in.ContentType, in.FetchedAt = page.URL, sum[:], page.Header.Get("Content-Type"), j.Now()
 	out, err := w.Write(ctx, in)
-	if err != nil && !errors.Is(err, ingest.ErrAmbiguousBill) && !errors.Is(err, ingest.ErrNumberConflict) {
+	if err != nil && !ingest.IsBillError(err) {
 		err = fmt.Errorf("%w: %w", errInfra, err)
 	}
 	return in.Bill, out, err

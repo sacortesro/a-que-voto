@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 )
 
 const createBillStageEvent = `-- name: CreateBillStageEvent :execrows
@@ -43,6 +44,24 @@ func (q *Queries) CreateBillStageEvent(ctx context.Context, arg CreateBillStageE
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const deleteStaleBillStageEvents = `-- name: DeleteStaleBillStageEvents :exec
+DELETE FROM bill_stage_event
+WHERE source_id = $1 AND bill_id = $2
+  AND stage || '|' || to_char(occurred_at, 'YYYY-MM-DD') <> ALL ($3::text[])
+`
+
+type DeleteStaleBillStageEventsParams struct {
+	SourceID int16
+	BillID   uuid.UUID
+	Keep     []string
+}
+
+// Deletes the events one source gave a bill, except the "stage|YYYY-MM-DD" keys to keep.
+func (q *Queries) DeleteStaleBillStageEvents(ctx context.Context, arg DeleteStaleBillStageEventsParams) error {
+	_, err := q.db.ExecContext(ctx, deleteStaleBillStageEvents, arg.SourceID, arg.BillID, pq.Array(arg.Keep))
+	return err
 }
 
 const listBillStageEvents = `-- name: ListBillStageEvents :many

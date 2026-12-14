@@ -320,14 +320,30 @@ func TestBillsJobFetchFailuresMustBeConsecutive(t *testing.T) {
 }
 
 func TestBillsJobDataErrorsDoNotAbort(t *testing.T) {
-	f := threeBills("Raro", "Raro", "Raro", "Raro", "Raro", "Raro")
-	f.pages[listURL(1)] = listPage(2026, 1, 2, 3, 4, 5, 6)
-	e := newJobEnv(t, f, now)
-	if err := e.run(t); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, _, failed := e.lastRun(t); failed != 6 || len(f.calls) != 7 {
-		t.Errorf("failed %d with %d requests, want 6 failures and all 7 requests", failed, len(f.calls))
+	for _, c := range []struct {
+		name     string
+		old, new string // what to change in every good detail page; %d is the bill id
+		failed   int    // of six bills
+	}{
+		{"unknown kind", `"Proyecto de Ley"`, `"Raro"`, 6},
+		{"title Postgres rejects", `"titulo":"T%d"`, `"titulo":"T\u0000"`, 6},
+		{"blank title", `"titulo":"T%d"`, `"titulo":" "`, 6},
+		{"one number for all", `"numero_senado":"10000%d/26"`, `"numero_senado":"100001/26"`, 5},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := fakeSite(6, cv.DefaultRows)
+			for id := 1; id <= 6; id++ {
+				url, old := cv.DetailURL(base, id), strings.ReplaceAll(c.old, "%d", fmt.Sprint(id))
+				f.pages[url] = strings.Replace(f.pages[url].(string), old, c.new, 1)
+			}
+			e := newJobEnv(t, f, now)
+			if err := e.run(t); err != nil {
+				t.Fatal(err)
+			}
+			if _, created, _, failed := e.lastRun(t); failed != c.failed || created != 6-c.failed || len(f.calls) != 7 {
+				t.Errorf("failed %d created %d with %d requests, want %d, %d and all 7", failed, created, len(f.calls), c.failed, 6-c.failed)
+			}
+		})
 	}
 }
 

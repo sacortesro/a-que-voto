@@ -211,6 +211,115 @@ func TestWriteSameNumberInBothSeries(t *testing.T) {
 	}
 }
 
+// What the source corrects or drops goes away on an update; other sources' rows stay.
+func TestWriteRemovesWhatTheSourceCorrected(t *testing.T) {
+	other := setup(t)
+	e := setup(t) // cleaned up first: the bill ends on its raw document
+	b := newBill()
+	day := func(d int) time.Time { return time.Date(2026, 8, d, 0, 0, 0, 0, time.UTC) }
+	fill := func(author string, d int, url string) ingest.Bill {
+		b.Authors = []ingest.Author{{RawName: "Ana Gómez"}, {RawName: author}}
+		b.Events = []ingest.StageEvent{{Stage: "radicado", OccurredAt: day(d)}}
+		b.Documents = []ingest.Document{{Kind: "texto_radicado", URL: url}}
+		return b
+	}
+	write := func(e *env, b ingest.Bill) {
+		t.Helper()
+		if _, err := e.w.Write(e.ctx, e.input(b)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	children := func() string {
+		t.Helper()
+		var got string
+		err := e.db.QueryRow(`WITH b AS (SELECT id FROM bill WHERE chamber_number = $1) SELECT concat_ws(' | ',
+			(SELECT string_agg(raw_name, ',' ORDER BY raw_name) FROM bill_author WHERE bill_id = (SELECT id FROM b)),
+			(SELECT string_agg(extract(day FROM occurred_at)::text, ',' ORDER BY occurred_at) FROM bill_stage_event WHERE bill_id = (SELECT id FROM b)),
+			(SELECT string_agg(url, ',' ORDER BY url) FROM bill_document WHERE bill_id = (SELECT id FROM b)))`, b.ChamberNumber).Scan(&got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	write(other, fill("Otra Fuente", 9, "https://other.test/x.pdf"))
+	write(e, fill("Juan Pérez", 1, "https://example.test/a.pdf"))
+	write(e, fill("Luis Díaz", 2, "https://example.test/b.pdf"))
+	want := "Ana Gómez,Luis Díaz,Otra Fuente | 2,9 | https://example.test/b.pdf,https://other.test/x.pdf"
+	if got := children(); got != want {
+		t.Errorf("after a correction:\n got  %s\n want %s", got, want)
+	}
+
+	partial := fill("Luis Díaz", 3, "https://example.test/c.pdf") // an event lost its date: what is missing may still be listed
+	partial.PartialTimeline = true
+	write(e, partial)
+	want = "Ana Gómez,Luis Díaz,Otra Fuente | 2,3,9 | https://example.test/b.pdf,https://example.test/c.pdf,https://other.test/x.pdf"
+	if got := children(); got != want {
+		t.Errorf("after a partial timeline:\n got  %s\n want %s", got, want)
+	}
+
+	b.Authors, b.Events, b.Documents = nil, nil, nil // an empty list says nothing: it never erases
+	write(e, b)
+	if got := children(); got != want {
+		t.Errorf("after empty lists:\n got  %s\n want %s", got, want)
+	}
+}
+
+// The source record, not the number, says which stored bill a source's bill is.
+func TestWriteFollowsTheSourceRecord(t *testing.T) {
+	e := setup(t)
+	write := func(b ingest.Bill, want ingest.Outcome, wantErr error) {
+		t.Helper()
+		if got, err := e.w.Write(e.ctx, e.input(b)); got != want || !errors.Is(err, wantErr) || ingest.IsBillError(err) != (wantErr != nil) {
+			t.Fatalf("Write = %q, %v; want %q, %v", got, err, want, wantErr)
+		}
+		if n := e.count(t, `SELECT count(*) FROM bill WHERE raw_document_id IN (SELECT id FROM raw_document WHERE source_id = $1)`, e.source); n != 1 {
+			t.Fatalf("%d bills stored, want 1", n)
+		}
+	}
+	b := newBill()
+	write(b, ingest.Created, nil)
+
+	b.Kind = "acto_legislativo" // the other number series: only the record finds the bill
+	write(b, ingest.Updated, nil)
+
+	b.ChamberNumber = newBill().ChamberNumber // the source corrects the number it gave
+	write(b, ingest.Updated, nil)
+	if n := e.count(t, `SELECT count(*) FROM bill WHERE chamber_number = $1`, b.ChamberNumber); n != 1 {
+		t.Fatalf("%d bills with the corrected number, want 1", n)
+	}
+
+	other := b
+	other.ExternalID, other.Title = b.ExternalID+1, "Otro titulo"
+	write(other, "", ingest.ErrBillTaken)
+
+	if _, err := e.db.Exec(`DELETE FROM bill WHERE chamber_number = $1`, b.ChamberNumber); err != nil {
+		t.Fatal(err)
+	}
+	write(b, ingest.Created, nil) // unchanged at the source, but gone here
+}
+
+// A source may correct only the number it gave: one that another source gave is a conflict.
+func TestWriteNumberOfAnotherSource(t *testing.T) {
+	other := setup(t)
+	e := setup(t) // cleaned up first: the bill ends on its raw document
+	b := newBill()
+	if _, err := other.w.Write(other.ctx, other.input(b)); err != nil {
+		t.Fatal(err)
+	}
+	b.SenateNumber = fmt.Sprintf("%d/2026S", 100000+rand.Intn(900000))
+	if got, err := e.w.Write(e.ctx, e.input(b)); err != nil || got != ingest.Updated {
+		t.Fatalf("Write = %q, %v; want updated", got, err)
+	}
+	b.ChamberNumber = "" // known only from the other source
+	if got, err := e.w.Write(e.ctx, e.input(b)); err != nil || got != ingest.Updated {
+		t.Fatalf("Write = %q, %v; want updated", got, err)
+	}
+	b.ChamberNumber = newBill().ChamberNumber
+	if got, err := e.w.Write(e.ctx, e.input(b)); !errors.Is(err, ingest.ErrNumberConflict) || !ingest.IsBillError(err) || got != "" {
+		t.Fatalf("Write = %q, %v; want ErrNumberConflict", got, err)
+	}
+}
+
 func TestWriteAmbiguousNumbers(t *testing.T) {
 	e := setup(t)
 	a, b := newBill(), newBill()
@@ -223,8 +332,13 @@ func TestWriteAmbiguousNumbers(t *testing.T) {
 	}
 	both := newBill()
 	both.ExternalID, both.ChamberNumber, both.SenateNumber = 3, a.ChamberNumber, b.SenateNumber
-	if got, err := e.w.Write(e.ctx, e.input(both)); !errors.Is(err, ingest.ErrAmbiguousBill) || got != "" {
+	if got, err := e.w.Write(e.ctx, e.input(both)); !errors.Is(err, ingest.ErrAmbiguousBill) || !ingest.IsBillError(err) || got != "" {
 		t.Fatalf("Write = %q, %v; want empty outcome and ErrAmbiguousBill", got, err)
+	}
+
+	a.ChamberNumber, a.SenateNumber = "", b.SenateNumber // renumbered to the number of another bill
+	if _, err := e.w.Write(e.ctx, e.input(a)); !errors.Is(err, ingest.ErrAmbiguousBill) {
+		t.Fatalf("Write = %v; want ErrAmbiguousBill", err)
 	}
 }
 
@@ -274,8 +388,8 @@ func TestWriteRollsBackOnFailure(t *testing.T) {
 	b.Authors = []ingest.Author{{RawName: "Ana Gómez"}}
 	b.Events = []ingest.StageEvent{{Stage: "radicado", OccurredAt: b.FiledAt}}
 	b.Documents = []ingest.Document{{Kind: "no_such_kind", URL: "https://example.test/a.pdf"}}
-	if got, err := e.w.Write(e.ctx, e.input(b)); err == nil || got != "" {
-		t.Fatalf("Write = %q, %v; want empty outcome and an error for an unknown document kind", got, err)
+	if got, err := e.w.Write(e.ctx, e.input(b)); !ingest.IsBillError(err) || got != "" {
+		t.Fatalf("Write = %q, %v; want empty outcome and a bill error for an unknown document kind", got, err)
 	}
 	// Detects a writer split into two transactions; one outside any tx fails anyway (app_actor() needs the tx actor).
 	for name, q := range map[string]string{

@@ -7,18 +7,19 @@ import (
 	"github.com/sacortesro/a-que-voto/internal/database"
 )
 
-// ErrNumberConflict means the source reports a different number than the one stored.
+// ErrNumberConflict means the source reports a different number than the one stored, which it did not give.
 var ErrNumberConflict = errors.New("bill number conflicts with the stored one")
 
 // Merge builds the full-state update from the stored bill and what the source reports.
 // A source that says nothing never erases stored data. An empty next.CurrentStage means
 // the source mapped no stage event, so the stored stage stays; the result is never touched.
-func Merge(stored database.Bill, next database.CreateBillParams) (database.UpdateBillParams, error) {
-	chamber, err := mergeNumber(stored.ChamberNumber, next.ChamberNumber)
+// A source may replace a number only if its previous record, prev, gave the stored one.
+func Merge(stored database.Bill, next database.CreateBillParams, prev database.GetSourceRecordHashRow) (database.UpdateBillParams, error) {
+	chamber, err := mergeNumber(stored.ChamberNumber, next.ChamberNumber, prev.ChamberNumber)
 	if err != nil {
 		return database.UpdateBillParams{}, err
 	}
-	senate, err := mergeNumber(stored.SenateNumber, next.SenateNumber)
+	senate, err := mergeNumber(stored.SenateNumber, next.SenateNumber, prev.SenateNumber)
 	if err != nil {
 		return database.UpdateBillParams{}, err
 	}
@@ -58,8 +59,8 @@ func keepStr(stored, next sql.NullString) sql.NullString {
 	return stored
 }
 
-func mergeNumber(stored, next sql.NullString) (sql.NullString, error) {
-	if stored.Valid && next.Valid && stored.String != next.String {
+func mergeNumber(stored, next sql.NullString, prev string) (sql.NullString, error) {
+	if stored.Valid && next.Valid && stored.String != next.String && stored.String != prev {
 		return stored, ErrNumberConflict
 	}
 	return keepStr(stored, next), nil

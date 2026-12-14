@@ -1,8 +1,10 @@
 package congresovisible
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -103,11 +105,14 @@ func Map(d Detail, docBase string) (ingest.Bill, error) {
 		b.Authors = append(b.Authors, ingest.Author{RawName: a})
 	}
 	for _, e := range d.Events {
+		key := names.Normalize(e.State)
 		if e.Date.IsZero() {
 			b.Skipped = append(b.Skipped, e.State+" (no date)")
+			if stages[key] != "" || docKinds[key] != "" {
+				b.PartialTimeline = true
+			}
 			continue
 		}
-		key := names.Normalize(e.State)
 		if stage, ok := stages[key]; ok {
 			b.Events = append(b.Events, ingest.StageEvent{Stage: stage, OccurredAt: e.Date})
 		} else {
@@ -115,7 +120,17 @@ func Map(d Detail, docBase string) (ingest.Bill, error) {
 		}
 		if dk, ok := docKinds[key]; ok {
 			if doc, ok := document(e, dk, docBase); ok {
-				b.Documents = append(b.Documents, doc)
+				// "Radicado" and "Publicación" can link the same gazette. The latter has its date and
+				// the number to prefer, but either can come without a number.
+				i := slices.IndexFunc(b.Documents, func(o ingest.Document) bool { return o.Kind == doc.Kind && o.URL == doc.URL })
+				if i < 0 {
+					b.Documents = append(b.Documents, doc)
+				} else if old := &b.Documents[i]; key == "publicacion" {
+					doc.GazetteNumber = cmp.Or(doc.GazetteNumber, old.GazetteNumber)
+					*old = doc
+				} else {
+					old.GazetteNumber = cmp.Or(old.GazetteNumber, doc.GazetteNumber)
+				}
 			}
 		}
 	}

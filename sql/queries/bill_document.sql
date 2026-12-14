@@ -12,3 +12,10 @@ RETURNING *;
 SELECT * FROM bill_document
 WHERE bill_id = $1
 ORDER BY published_at NULLS LAST, created_at, id;
+
+-- name: DeleteStaleBillDocuments :exec
+-- Deletes the documents one source gave a bill, except the "kind|url" keys to keep.
+DELETE FROM bill_document d
+USING raw_document r
+WHERE r.id = d.raw_document_id AND r.source_id = sqlc.arg(source_id) AND d.bill_id = sqlc.arg(bill_id)
+  AND d.kind || '|' || d.url <> ALL (sqlc.arg(keep)::text[]);
