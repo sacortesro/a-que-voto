@@ -30,7 +30,7 @@ const (
 	DefaultPage = 1
 	DefaultRows = 15
 
-	mapperVersion    = "cv-bills/1"
+	mapperVersion    = "cv-bills/2"
 	maxFetchFailures = 5 // consecutive detail fetch failures that end the run
 	maxWriteFailures = 5 // consecutive infrastructure write failures that end the run
 )

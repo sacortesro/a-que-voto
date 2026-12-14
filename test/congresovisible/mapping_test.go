@@ -158,6 +158,30 @@ func TestMapEdgeCases(t *testing.T) {
 		t.Fatalf("docs: %+v", got.Documents)
 	}
 
+	// One gazette linked from two events is one document: "Publicación" gives its date, and its
+	// number is kept whichever event has it.
+	for _, number := range []struct{ filed, published, want string }{{"7/26", "", "7/26"}, {"", "7/26", "7/26"}, {"7/26", "7/26, 8/26", "7/26, 8/26"}} {
+		filed := cv.Event{Date: day(2026, 7, 20), State: "Radicado", GazetteText: number.filed, GazetteURL: "a.pdf"}
+		published := cv.Event{Date: day(2026, 8, 11), State: "Publicación", GazetteText: number.published, GazetteURL: "a.pdf"}
+		want := []ingest.Document{{Kind: "texto_radicado", GazetteNumber: number.want, URL: "https://api.example/a.pdf", PublishedAt: published.Date}}
+		for _, events := range [][]cv.Event{{filed, published}, {published, filed}} {
+			d = base
+			d.Events = events
+			if got, err := cv.Map(d, "https://api.example/"); err != nil || !reflect.DeepEqual(got.Documents, want) {
+				t.Errorf("shared gazette %v: %+v, %v", number, got.Documents, err)
+			}
+		}
+	}
+
+	// Only a dateless event we would have stored makes the timeline partial.
+	for state, want := range map[string]bool{"Radicado": true, "Publicada Ponencia Primer Debate": true, "Estado desconocido": false} {
+		d = base
+		d.Events = []cv.Event{{State: state}}
+		if got, err := cv.Map(d, ""); err != nil || got.PartialTimeline != want {
+			t.Errorf("dateless %q: partial = %v, %v; want %v", state, got.PartialTimeline, err, want)
+		}
+	}
+
 	bad := []func(*cv.Detail){
 		func(d *cv.Detail) { d.Kind = "Foo" },
 		func(d *cv.Detail) { d.NumeroCamara, d.NumeroSenado = "", "" },

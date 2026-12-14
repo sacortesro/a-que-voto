@@ -9,6 +9,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 )
 
 const createBillAuthor = `-- name: CreateBillAuthor :execrows
@@ -40,6 +41,25 @@ func (q *Queries) CreateBillAuthor(ctx context.Context, arg CreateBillAuthorPara
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const deleteStaleBillAuthors = `-- name: DeleteStaleBillAuthors :exec
+DELETE FROM bill_author a
+USING raw_document r
+WHERE r.id = a.raw_document_id AND r.source_id = $1 AND a.bill_id = $2
+  AND a.raw_name_norm <> ALL ($3::text[])
+`
+
+type DeleteStaleBillAuthorsParams struct {
+	SourceID int16
+	BillID   uuid.UUID
+	Keep     []string
+}
+
+// Deletes the authors one source gave a bill, except the normalized names to keep.
+func (q *Queries) DeleteStaleBillAuthors(ctx context.Context, arg DeleteStaleBillAuthorsParams) error {
+	_, err := q.db.ExecContext(ctx, deleteStaleBillAuthors, arg.SourceID, arg.BillID, pq.Array(arg.Keep))
+	return err
 }
 
 const listBillAuthors = `-- name: ListBillAuthors :many

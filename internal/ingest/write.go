@@ -237,7 +237,11 @@ func latestStage(events []StageEvent) (string, bool) {
 	return best.Stage, len(events) > 0
 }
 
+// writeChildren stores the bill's authors, events and documents and deletes those this source gave
+// before and no longer lists. An empty list says nothing, so it deletes nothing;
+// neither does a partial timeline for events and documents.
 func writeChildren(ctx context.Context, q *database.Queries, in Input, billID, raw uuid.UUID) error {
+	var authors, events, documents []string // what to keep, as the DeleteStale queries key it
 	for _, a := range in.Bill.Authors {
 		norm := names.Normalize(a.RawName)
 		if norm == "" {
@@ -249,6 +253,7 @@ func writeChildren(ctx context.Context, q *database.Queries, in Input, billID, r
 		if err != nil {
 			return err
 		}
+		authors = append(authors, norm)
 	}
 	for _, e := range in.Bill.Events {
 		_, err := q.CreateBillStageEvent(ctx, database.CreateBillStageEventParams{
@@ -257,6 +262,7 @@ func writeChildren(ctx context.Context, q *database.Queries, in Input, billID, r
 		if err != nil {
 			return err
 		}
+		events = append(events, e.Stage+"|"+e.OccurredAt.Format(time.DateOnly))
 	}
 	for _, d := range in.Bill.Documents {
 		if d.URL == "" {
@@ -268,6 +274,25 @@ func writeChildren(ctx context.Context, q *database.Queries, in Input, billID, r
 		})
 		if err != nil {
 			return err
+		}
+		documents = append(documents, d.Kind+"|"+d.URL)
+	}
+	if len(authors) > 0 {
+		err := q.DeleteStaleBillAuthors(ctx, database.DeleteStaleBillAuthorsParams{SourceID: in.SourceID, BillID: billID, Keep: authors})
+		if err != nil {
+			return fmt.Errorf("stale authors: %w", err)
+		}
+	}
+	if len(events) > 0 && !in.Bill.PartialTimeline {
+		err := q.DeleteStaleBillStageEvents(ctx, database.DeleteStaleBillStageEventsParams{SourceID: in.SourceID, BillID: billID, Keep: events})
+		if err != nil {
+			return fmt.Errorf("stale events: %w", err)
+		}
+	}
+	if len(documents) > 0 && !in.Bill.PartialTimeline {
+		err := q.DeleteStaleBillDocuments(ctx, database.DeleteStaleBillDocumentsParams{SourceID: in.SourceID, BillID: billID, Keep: documents})
+		if err != nil {
+			return fmt.Errorf("stale documents: %w", err)
 		}
 	}
 	return nil

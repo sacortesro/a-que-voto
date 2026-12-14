@@ -10,7 +10,27 @@ import (
 	"database/sql"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 )
+
+const deleteStaleBillDocuments = `-- name: DeleteStaleBillDocuments :exec
+DELETE FROM bill_document d
+USING raw_document r
+WHERE r.id = d.raw_document_id AND r.source_id = $1 AND d.bill_id = $2
+  AND d.kind || '|' || d.url <> ALL ($3::text[])
+`
+
+type DeleteStaleBillDocumentsParams struct {
+	SourceID int16
+	BillID   uuid.UUID
+	Keep     []string
+}
+
+// Deletes the documents one source gave a bill, except the "kind|url" keys to keep.
+func (q *Queries) DeleteStaleBillDocuments(ctx context.Context, arg DeleteStaleBillDocumentsParams) error {
+	_, err := q.db.ExecContext(ctx, deleteStaleBillDocuments, arg.SourceID, arg.BillID, pq.Array(arg.Keep))
+	return err
+}
 
 const listBillDocuments = `-- name: ListBillDocuments :many
 SELECT id, bill_id, kind, gazette_number, published_at, raw_document_id, text_extracted, created_at, created_by, updated_at, updated_by, url FROM bill_document

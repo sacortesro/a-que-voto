@@ -211,6 +211,59 @@ func TestWriteSameNumberInBothSeries(t *testing.T) {
 	}
 }
 
+// What the source corrects or drops goes away on an update; other sources' rows stay.
+func TestWriteRemovesWhatTheSourceCorrected(t *testing.T) {
+	other := setup(t)
+	e := setup(t) // cleaned up first: the bill ends on its raw document
+	b := newBill()
+	day := func(d int) time.Time { return time.Date(2026, 8, d, 0, 0, 0, 0, time.UTC) }
+	fill := func(author string, d int, url string) ingest.Bill {
+		b.Authors = []ingest.Author{{RawName: "Ana Gómez"}, {RawName: author}}
+		b.Events = []ingest.StageEvent{{Stage: "radicado", OccurredAt: day(d)}}
+		b.Documents = []ingest.Document{{Kind: "texto_radicado", URL: url}}
+		return b
+	}
+	write := func(e *env, b ingest.Bill) {
+		t.Helper()
+		if _, err := e.w.Write(e.ctx, e.input(b)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	children := func() string {
+		t.Helper()
+		var got string
+		err := e.db.QueryRow(`WITH b AS (SELECT id FROM bill WHERE chamber_number = $1) SELECT concat_ws(' | ',
+			(SELECT string_agg(raw_name, ',' ORDER BY raw_name) FROM bill_author WHERE bill_id = (SELECT id FROM b)),
+			(SELECT string_agg(extract(day FROM occurred_at)::text, ',' ORDER BY occurred_at) FROM bill_stage_event WHERE bill_id = (SELECT id FROM b)),
+			(SELECT string_agg(url, ',' ORDER BY url) FROM bill_document WHERE bill_id = (SELECT id FROM b)))`, b.ChamberNumber).Scan(&got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	write(other, fill("Otra Fuente", 9, "https://other.test/x.pdf"))
+	write(e, fill("Juan Pérez", 1, "https://example.test/a.pdf"))
+	write(e, fill("Luis Díaz", 2, "https://example.test/b.pdf"))
+	want := "Ana Gómez,Luis Díaz,Otra Fuente | 2,9 | https://example.test/b.pdf,https://other.test/x.pdf"
+	if got := children(); got != want {
+		t.Errorf("after a correction:\n got  %s\n want %s", got, want)
+	}
+
+	partial := fill("Luis Díaz", 3, "https://example.test/c.pdf") // an event lost its date: what is missing may still be listed
+	partial.PartialTimeline = true
+	write(e, partial)
+	want = "Ana Gómez,Luis Díaz,Otra Fuente | 2,3,9 | https://example.test/b.pdf,https://example.test/c.pdf,https://other.test/x.pdf"
+	if got := children(); got != want {
+		t.Errorf("after a partial timeline:\n got  %s\n want %s", got, want)
+	}
+
+	b.Authors, b.Events, b.Documents = nil, nil, nil // an empty list says nothing: it never erases
+	write(e, b)
+	if got := children(); got != want {
+		t.Errorf("after empty lists:\n got  %s\n want %s", got, want)
+	}
+}
+
 // The source record, not the number, says which stored bill a source's bill is.
 func TestWriteFollowsTheSourceRecord(t *testing.T) {
 	e := setup(t)
