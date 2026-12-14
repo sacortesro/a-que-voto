@@ -4,8 +4,16 @@ on:
   workflow_dispatch:
     inputs:
       job:
-        description: Job name to run, e.g. congresistas.sync
+        description: Job name to run, e.g. congreso_visible_bills
         required: true
+        type: string
+      page:
+        description: "Bills job only: page counted from the newest bills (default 1)"
+        required: false
+        type: string
+      rows:
+        description: "Bills job only: bills per page (default 15)"
+        required: false
         type: string
   # Add a schedule here once the first job is registered in cmd/jobs, e.g.
   # schedule:
@@ -21,6 +29,10 @@ jobs:
     env:
       JOB: ${{ inputs.job }}
       DB_URL: ${{ secrets.DB_URL }}
+      # Public contact page sent in the scraper's User-Agent. The bills job refuses to run without it.
+      SCRAPER_CONTACT_URL: ${{ vars.SCRAPER_CONTACT_URL }}
+      CV_BILLS_PAGE: ${{ inputs.page }}
+      CV_BILLS_ROWS: ${{ inputs.rows }}
     steps:
       - uses: actions/checkout@v4
 
