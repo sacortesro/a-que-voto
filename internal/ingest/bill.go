@@ -20,9 +20,9 @@ type Bill struct {
 	Documents     []Document
 	Skipped       []string // source values that could not be mapped, for reporting
 
-	// PartialTimeline means Events and Documents miss something the source still lists (an event
-	// without a date), so a stored one that is not in them may still be valid.
-	PartialTimeline bool
+	// These mean the list misses something the source still shows but that cannot be stored (an event
+	// without a date, a gazette number without its link), so a stored one not in it may still be valid.
+	PartialEvents, PartialDocuments bool
 }
 
 // Author is an author as named by the source; linking to a person is out of scope.

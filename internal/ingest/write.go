@@ -226,7 +226,7 @@ func findBill(ctx context.Context, q *database.Queries, in Input, linked *databa
 
 // writeChildren stores the bill's authors, events and documents and deletes those this source gave
 // before and no longer lists. An empty list says nothing, so it deletes nothing;
-// neither does a partial timeline for events and documents.
+// neither does a partial list of events or documents.
 func writeChildren(ctx context.Context, q *database.Queries, in Input, billID, raw uuid.UUID) error {
 	var authors, events, documents []string // what to keep, as the DeleteStale queries key it
 	for _, a := range in.Bill.Authors {
@@ -270,13 +270,13 @@ func writeChildren(ctx context.Context, q *database.Queries, in Input, billID, r
 			return fmt.Errorf("stale authors: %w", err)
 		}
 	}
-	if len(events) > 0 && !in.Bill.PartialTimeline {
+	if len(events) > 0 && !in.Bill.PartialEvents {
 		err := q.DeleteStaleBillStageEvents(ctx, database.DeleteStaleBillStageEventsParams{SourceID: in.SourceID, BillID: billID, Keep: events})
 		if err != nil {
 			return fmt.Errorf("stale events: %w", err)
 		}
 	}
-	if len(documents) > 0 && !in.Bill.PartialTimeline {
+	if len(documents) > 0 && !in.Bill.PartialDocuments {
 		err := q.DeleteStaleBillDocuments(ctx, database.DeleteStaleBillDocumentsParams{SourceID: in.SourceID, BillID: billID, Keep: documents})
 		if err != nil {
 			return fmt.Errorf("stale documents: %w", err)
