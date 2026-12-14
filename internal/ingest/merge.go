@@ -11,8 +11,8 @@ import (
 var ErrNumberConflict = errors.New("bill number conflicts with the stored one")
 
 // Merge builds the full-state update from the stored bill and what the source reports.
-// A source that says nothing never erases stored data. An empty next.CurrentStage means
-// the source mapped no stage event, so the stored stage stays; the result is never touched.
+// A source that says nothing never erases stored data. The stage is never
+// touched, as it follows the stored events (SetBillStageFromEvents), nor is the result.
 // A source may replace a number only if its previous record, prev, gave the stored one.
 func Merge(stored database.Bill, next database.CreateBillParams, prev database.GetSourceRecordHashRow) (database.UpdateBillParams, error) {
 	chamber, err := mergeNumber(stored.ChamberNumber, next.ChamberNumber, prev.ChamberNumber)
@@ -42,9 +42,6 @@ func Merge(stored database.Bill, next database.CreateBillParams, prev database.G
 	}
 	if next.FiledAt.Valid {
 		out.FiledAt = next.FiledAt
-	}
-	if next.CurrentStage != "" {
-		out.CurrentStage = next.CurrentStage
 	}
 	if next.LegislatureFilingID.Valid {
 		out.LegislatureFilingID = next.LegislatureFilingID

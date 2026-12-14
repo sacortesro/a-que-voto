@@ -103,9 +103,6 @@ func (w *Writer) Write(ctx context.Context, in Input) (Outcome, error) {
 			}
 			next.LegislatureFilingID = sql.NullInt16{Int16: leg.ID, Valid: err == nil}
 		}
-		if latest, ok := latestStage(in.Bill.Events); ok {
-			next.CurrentStage = latest
-		}
 		stored, err := findBill(ctx, q, in, linked)
 		if err != nil {
 			return err
@@ -116,9 +113,7 @@ func (w *Writer) Write(ctx context.Context, in Input) (Outcome, error) {
 				return ErrNoTitle
 			}
 			out = Created
-			if next.CurrentStage == "" {
-				next.CurrentStage = "radicado"
-			}
+			next.CurrentStage = "radicado" // until an event says otherwise
 			bill, err = q.CreateBill(ctx, next)
 		} else {
 			out = Updated
@@ -132,6 +127,9 @@ func (w *Writer) Write(ctx context.Context, in Input) (Outcome, error) {
 		}
 		if err := writeChildren(ctx, q, in, bill.ID, raw); err != nil {
 			return err
+		}
+		if err := q.SetBillStageFromEvents(ctx, bill.ID); err != nil {
+			return fmt.Errorf("current stage: %w", err)
 		}
 		_, err = q.UpsertSourceRecord(ctx, database.UpsertSourceRecordParams{
 			SourceID: in.SourceID, EntityType: "bill", ExternalID: strconv.Itoa(in.Bill.ExternalID), Payload: payload,
@@ -224,17 +222,6 @@ func findBill(ctx context.Context, q *database.Queries, in Input, linked *databa
 		return nil, ErrBillTaken
 	}
 	return match, nil
-}
-
-// latestStage picks the stage of the newest event. Sources list events newest first, so order is not trusted.
-func latestStage(events []StageEvent) (string, bool) {
-	var best StageEvent
-	for i, e := range events {
-		if i == 0 || e.OccurredAt.After(best.OccurredAt) {
-			best = e
-		}
-	}
-	return best.Stage, len(events) > 0
 }
 
 // writeChildren stores the bill's authors, events and documents and deletes those this source gave
