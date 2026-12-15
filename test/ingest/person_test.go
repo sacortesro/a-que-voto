@@ -75,15 +75,15 @@ func (e people) exec(t *testing.T, query string, args ...any) {
 	}
 }
 
-func (e people) stored(t *testing.T, id int) (name, photo string) {
+func (e people) stored(t *testing.T, id int) (name, photo string, due bool) {
 	t.Helper()
-	err := e.db.QueryRow(`SELECT p.full_name, COALESCE(p.photo_url, '')
-		FROM source_record sr JOIN person p ON p.id = sr.entity_id
-		WHERE sr.source_id = $1 AND sr.external_id = $2`, e.source, fmt.Sprint(id)).Scan(&name, &photo)
+	err := e.db.QueryRow(`SELECT p.full_name, COALESCE(p.photo_url, ''), COALESCE(c.due, false)
+		FROM source_record sr JOIN person p ON p.id = sr.entity_id LEFT JOIN person_detail_check c ON c.person_id = p.id
+		WHERE sr.source_id = $1 AND sr.external_id = $2`, e.source, fmt.Sprint(id)).Scan(&name, &photo, &due)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return name, photo
+	return name, photo, due
 }
 
 func TestWritePersonsRerun(t *testing.T) {
@@ -117,7 +117,7 @@ func TestWritePersonsMatchesByName(t *testing.T) {
 
 	jose := e.person(1, "JOSE PEÑA")
 	e.want(t, 0, 1, 0, 3, jose)
-	if name, photo := e.stored(t, 1); name != "José  Peña "+e.tag || photo != "old.jpg" {
+	if name, photo, _ := e.stored(t, 1); name != "José  Peña "+e.tag || photo != "old.jpg" {
 		t.Fatalf("stored %q, %q: the typed name stays and the missing photo is filled", name, photo)
 	}
 
@@ -135,17 +135,21 @@ func TestWritePersonsKeepsManualEdits(t *testing.T) {
 	e := setupPeople(t)
 	ana, luis := e.person(1, "Ana"), e.person(2, "Luis")
 	e.want(t, 2, 0, 0, 2, ana, luis)
+	e.exec(t, `INSERT INTO person_detail_check (person_id, checked_at) SELECT id, now() FROM person WHERE full_name LIKE '%' || $1`, e.tag)
 	e.exec(t, `UPDATE person SET full_name = $1 WHERE full_name = $2`, "Ana María "+e.tag, ana.FullName)
 
 	ana.FullName, ana.PhotoURL = "Anna "+e.tag, "new.jpg"
 	e.want(t, 0, 1, 0, 2, ana, luis)
-	if name, photo := e.stored(t, 1); name != "Ana María "+e.tag || photo != "new.jpg" {
-		t.Fatalf("stored %q, %q: want the manual name and the new photo", name, photo)
+	if name, photo, due := e.stored(t, 1); name != "Ana María "+e.tag || photo != "new.jpg" || !due {
+		t.Fatalf("stored %q, %q, due %v: want the manual name, the new photo and a profile visit", name, photo, due)
+	}
+	if _, _, due := e.stored(t, 2); due {
+		t.Fatal("an unchanged person must not be visited")
 	}
 
 	luis.FullName = "Luis Alberto " + e.tag
 	e.want(t, 0, 1, 0, 2, ana, luis)
-	if name, _ := e.stored(t, 2); name != luis.FullName {
+	if name, _, _ := e.stored(t, 2); name != luis.FullName {
 		t.Fatalf("name %q: a name nobody edited follows the source", name)
 	}
 }
@@ -157,7 +161,7 @@ func TestWritePersonsFollowsMerge(t *testing.T) {
 	e.exec(t, `INSERT INTO person (full_name) VALUES ($1)`, "Anita "+e.tag)
 	e.exec(t, `UPDATE person SET merged_into_id = (SELECT id FROM person WHERE full_name = $1) WHERE full_name = $2`, "Anita "+e.tag, ana.FullName)
 	e.want(t, 0, 1, 0, 2, ana)
-	if name, _ := e.stored(t, 1); name != "Anita "+e.tag {
+	if name, _, _ := e.stored(t, 1); name != "Anita "+e.tag {
 		t.Fatalf("linked to %q, want the person they were merged into", name)
 	}
 	e.want(t, 0, 0, 0, 2, ana)

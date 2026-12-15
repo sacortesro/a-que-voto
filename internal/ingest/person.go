@@ -147,11 +147,18 @@ func writePerson(ctx context.Context, q *database.Queries, in PersonsInput, raw 
 		id = created.ID
 	} else {
 		id = stored.ID
+		changed := !bytes.Equal(record.PayloadSha256, sum[:])
 		if err := q.UpdatePersonFromSource(ctx, mergePerson(*stored, prev, p)); err != nil {
 			return "", fmt.Errorf("update: %w", err)
 		}
-		if linked && bytes.Equal(record.PayloadSha256, sum[:]) && record.EntityID.UUID == id {
+		if linked && !changed && record.EntityID.UUID == id {
 			return Skipped, nil
+		}
+		// A record without Entry came from the migration: there is nothing to compare it with.
+		if changed && prev.Entry != nil {
+			if err := q.SetPersonDetailDue(ctx, id); err != nil {
+				return "", fmt.Errorf("set detail due: %w", err)
+			}
 		}
 	}
 
