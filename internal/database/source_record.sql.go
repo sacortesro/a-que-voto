@@ -40,6 +40,39 @@ func (q *Queries) EntityHasOtherRecord(ctx context.Context, arg EntityHasOtherRe
 	return exists, err
 }
 
+const getSourceRecord = `-- name: GetSourceRecord :one
+SELECT id, source_id, entity_type, external_id, payload, payload_sha256, raw_document_id, first_seen_at, last_seen_at, entity_id, created_at, created_by, updated_at, updated_by FROM source_record
+WHERE source_id = $1 AND entity_type = $2 AND external_id = $3
+`
+
+type GetSourceRecordParams struct {
+	SourceID   int16
+	EntityType string
+	ExternalID string
+}
+
+func (q *Queries) GetSourceRecord(ctx context.Context, arg GetSourceRecordParams) (SourceRecord, error) {
+	row := q.db.QueryRowContext(ctx, getSourceRecord, arg.SourceID, arg.EntityType, arg.ExternalID)
+	var i SourceRecord
+	err := row.Scan(
+		&i.ID,
+		&i.SourceID,
+		&i.EntityType,
+		&i.ExternalID,
+		&i.Payload,
+		&i.PayloadSha256,
+		&i.RawDocumentID,
+		&i.FirstSeenAt,
+		&i.LastSeenAt,
+		&i.EntityID,
+		&i.CreatedAt,
+		&i.CreatedBy,
+		&i.UpdatedAt,
+		&i.UpdatedBy,
+	)
+	return i, err
+}
+
 const getSourceRecordHash = `-- name: GetSourceRecordHash :one
 SELECT payload_sha256, entity_id,
   COALESCE(payload->>'ChamberNumber', '')::text AS chamber_number,
