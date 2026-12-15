@@ -74,7 +74,7 @@ Resources:
         MaximumRetryAttempts: 0
         MaximumEventAgeInSeconds: 3600
       # Schedules run in prod only. scrape-representatives and scrape-senadores have
-      # none on purpose: they insert everyone again when the list changes.
+      # none yet.
       Events:
         Bills:
           Type: ScheduleV2

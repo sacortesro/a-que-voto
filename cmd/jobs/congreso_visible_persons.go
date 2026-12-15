@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,10 +10,11 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sacortesro/a-que-voto/internal/database"
+	"github.com/sacortesro/a-que-voto/internal/ingest"
 	"github.com/sacortesro/a-que-voto/internal/jobs"
 	"github.com/sacortesro/a-que-voto/internal/store"
 )
@@ -29,9 +28,11 @@ const (
 	maxBodyBytes           = 20 << 20
 )
 
+// errEmptyList means the page has no people: the site changed, not Congress.
+var errEmptyList = errors.New("congreso visible: the list of people is empty")
+
+// scrapePersons reads the list of one chamber, a single page.
 type scrapePersons struct {
-	name    string
-	run     func(ctx context.Context) (jobs.Result, error)
 	store   *store.Store
 	chamber string
 }
@@ -95,18 +96,19 @@ func (j scrapePersons) Run(ctx context.Context) (jobs.Result, error) {
 		return jobs.Result{}, err
 	}
 
-	contentSha256, err := hashPersons(scrapeDocument.Props.PageProps.InitialList)
+	list := scrapeDocument.Props.PageProps.InitialList
+	if len(list) == 0 {
+		return jobs.Result{}, errEmptyList
+	}
+
+	contentSha256, err := hashPersons(list)
 	if err != nil {
 		return jobs.Result{}, err
 	}
 
-	changeCongressList, err := j.hasContentChanged(ctx, contentSha256, source, req)
+	persons, err := mapPersons(list)
 	if err != nil {
 		return jobs.Result{}, err
-	}
-
-	if !changeCongressList {
-		return jobs.Result{ItemsSeen: len(scrapeDocument.Props.PageProps.InitialList)}, nil
 	}
 
 	runID, ok := jobs.RunID(ctx)
@@ -114,97 +116,41 @@ func (j scrapePersons) Run(ctx context.Context) (jobs.Result, error) {
 		return jobs.Result{}, jobs.ErrNoRunID
 	}
 
-	_, err = j.createRawDocument(ctx, source, req, contentSha256, header, runID)
-
-	if err != nil {
-		return jobs.Result{}, err
-	}
-
-	personCount, err := j.createScrapedPersons(ctx, scrapeDocument)
-	result := jobs.Result{ItemsSeen: len(scrapeDocument.Props.PageProps.InitialList), ItemsCreated: personCount}
-	if err != nil {
-		result.Fail(source.ID, "", err)
-		return result, err
-	}
-
-	return result, nil
-
-}
-
-func (j scrapePersons) hasContentChanged(ctx context.Context, contentHash []byte, source database.Source, req *http.Request) (bool, error) {
-
-	prevHash, err := j.store.Queries().GetLatestRawDocumentHash(ctx, database.GetLatestRawDocumentHashParams{
-		SourceID: source.ID,
-		Url:      req.URL.String(),
+	written, err := ingest.WritePersons(ctx, j.store, ingest.PersonsInput{
+		SourceID:    source.ID,
+		PageURL:     req.URL.String(),
+		PageSHA256:  contentSha256,
+		ContentType: header.Get("Content-Type"),
+		FetchedAt:   time.Now(),
+		FetchRunID:  uuid.NullUUID{UUID: runID, Valid: true},
+		Persons:     persons,
 	})
-
-	if errors.Is(err, sql.ErrNoRows) {
-		return true, nil
+	result := jobs.Result{ItemsSeen: len(list), ItemsCreated: written.Created, ItemsUpdated: written.Updated}
+	for _, r := range written.Rejected {
+		result.Fail(source.ID, r.ExternalID, r.Err)
 	}
-	if err != nil {
-		return false, err
-	}
-
-	return !bytes.Equal(contentHash, prevHash), nil
+	return result, err
 }
 
-func (j scrapePersons) createRawDocument(ctx context.Context,
-	source database.Source,
-	req *http.Request,
-	contentSha256 []byte,
-	header *http.Header,
-	runID uuid.UUID,
-) (database.RawDocument, error) {
-
-	var rawDocument database.RawDocument
-	err := j.store.Write(ctx, func(q *database.Queries) error {
-		var err error
-		rawDocument, err = q.CreateRawDocument(ctx, database.CreateRawDocumentParams{
-			SourceID:      source.ID,
-			Url:           req.URL.String(),
-			ContentSha256: contentSha256,
-			ContentType:   sql.NullString{String: header.Get("Content-Type"), Valid: true},
-			FetchedAt:     time.Now(),
-			FetchRunID:    uuid.NullUUID{UUID: runID, Valid: true},
-		})
-		return err
-	})
-	if err != nil {
-		return rawDocument, err
-	}
-
-	return rawDocument, nil
-}
-
-func (j scrapePersons) createScrapedPersons(ctx context.Context, scrapeDocument *scrapeData) (int, error) {
-
-	created := 0
-
-	for _, person := range scrapeDocument.Props.PageProps.InitialList {
-		fullName := person.FirstNames + " " + person.LastNames
-
-		photo := sql.NullString{}
-		if person.Photo != nil {
-			photo = sql.NullString{String: *person.Photo, Valid: true}
-		}
-
-		err := j.store.Write(ctx, func(q *database.Queries) error {
-			_, err := q.CreatePerson(ctx, database.CreatePersonParams{
-				FullName:          fullName,
-				BirthDate:         sql.NullTime{},
-				PhotoUrl:          photo,
-				SocialMedia:       json.RawMessage(`[]`),
-				IDCongresoVisible: sql.NullInt32{Int32: person.PersonID, Valid: true},
-			})
-			return err
-		})
+func mapPersons(list []congressPerson) ([]ingest.Person, error) {
+	out := make([]ingest.Person, 0, len(list))
+	for _, p := range list {
+		entry, err := json.Marshal(p)
 		if err != nil {
-			return created, err
+			return nil, fmt.Errorf("marshal person %d: %w", p.PersonID, err)
 		}
-		created++
+		person := ingest.Person{
+			ExternalID:        strconv.Itoa(int(p.PersonID)),
+			FullName:          p.FirstNames + " " + p.LastNames,
+			CongresoVisibleID: p.PersonID,
+			Entry:             entry,
+		}
+		if p.Photo != nil {
+			person.PhotoURL = *p.Photo
+		}
+		out = append(out, person)
 	}
-
-	return created, nil
+	return out, nil
 }
 
 func (scrapePersons) createRequest(ctx context.Context, baseUrl string, chamber string) (*http.Request, error) {
@@ -230,7 +176,7 @@ func (scrapePersons) createRequest(ctx context.Context, baseUrl string, chamber 
 
 }
 
-// Hash of the persons list, used to detect changes in the source.
+// Hash of the persons list: the same people give the same stored page.
 func hashPersons(list []congressPerson) ([]byte, error) {
 	sorted := make([]congressPerson, len(list))
 	copy(sorted, list)
