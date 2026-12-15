@@ -1,0 +1,72 @@
+name: deploy
+
+# A push to main deploys preview. prod is deployed by hand, from main.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: Stage to deploy
+        required: true
+        type: choice
+        options: [preview, prod]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/tests.yml
+
+  deploy:
+    needs: test
+    # Skipped until the repository variable AWS_ACCOUNT_ID exists.
+    if: github.ref == 'refs/heads/main' && vars.AWS_ACCOUNT_ID != ''
+    # This image has the AWS and SAM CLIs.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: ${{ inputs.stage || 'preview' }}
+    concurrency:
+      group: deploy-${{ inputs.stage || 'preview' }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # to log in to AWS
+    env:
+      STAGE: ${{ inputs.stage || 'preview' }}
+      REGION: sa-east-1
+      CONTACT_URL: ${{ vars.SCRAPER_CONTACT_URL }}
+      S3_BUCKET: aqv-github-${{ inputs.stage || 'preview' }}-${{ vars.AWS_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build
+        run: |
+          make build
+          go install github.com/pressly/goose/v3/cmd/goose@v3.28.0
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/aqv-github-${{ inputs.stage || 'preview' }}
+          aws-region: sa-east-1
+
+      # Migrations go first, so they must also work with the code that is still running.
+      - name: Migrate database
+        run: |
+          url=$(aws ssm get-parameter --name "/aqv/$STAGE/db-url" --with-decryption --query Parameter.Value --output text)
+          echo "::add-mask::$url"
+          GOOSE_DRIVER=postgres GOOSE_DBSTRING="$url" "$(go env GOPATH)/bin/goose" -dir sql/schema up
+
+      - name: Deploy
+        run: make deploy
+
+      - name: Check the API answers
+        run: |
+          url=$(aws cloudformation describe-stacks --stack-name "aqv-$STAGE" --query "Stacks[0].Outputs[?OutputKey=='ApiUrl'].OutputValue" --output text)
+          curl --fail --silent --show-error --retry 5 --retry-all-errors "${url}v1/healthz"
+          echo "API: $url" >> "$GITHUB_STEP_SUMMARY"
