@@ -2,9 +2,9 @@ AWSTemplateFormatVersion: "2010-09-09"
 Description: What GitHub needs to deploy one stage of A Que Voto. Created by hand, once per stage.
 
 # GitHub logs in with a short-lived token, so no AWS key is stored there. Create it from
-# CloudShell in sa-east-1, preview first because it also creates the login provider:
-#   aws cloudformation deploy --template-file deploy/github.yaml --stack-name aqv-github-preview \
-#     --capabilities CAPABILITY_NAMED_IAM --parameter-overrides Stage=preview
+# CloudShell in us-east-2, preview first because it also creates the login provider:
+#   aws cloudformation deploy --region us-east-2 --template-file deploy/github.yaml \
+#     --stack-name aqv-github-preview --capabilities CAPABILITY_NAMED_IAM --parameter-overrides Stage=preview
 
 Parameters:
   Stage:
