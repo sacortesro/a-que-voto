@@ -4,7 +4,7 @@ Description: A Que Voto, the API and the scraper jobs. One stack per stage.
 
 # Before the first deploy of a stage, store its connection string by hand.
 # CloudFormation cannot create encrypted parameters:
-#   aws ssm put-parameter --type SecureString --name /aqv/<stage>/db-url --value <url>
+#   aws ssm put-parameter --region us-east-2 --type SecureString --name /aqv/<stage>/db-url --value <url>
 # Use Neon's direct URL, not the pooled one. Also create deploy/github.yaml for the stage:
 # it has the permissions boundary used here. deploy.yml applies the migrations and deploys.
 
