@@ -1,9 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -18,10 +20,12 @@ import (
 	"github.com/sacortesro/a-que-voto/internal/store"
 )
 
+// scrapeDetailPerson refreshes the profiles that were tried longest ago, one batch
+// per run. Repeated runs go through everyone, so no run needs to fit them all.
 type scrapeDetailPerson struct {
-	name  string
-	run   func(ctx context.Context) (jobs.Result, error)
 	store *store.Store
+	batch int           // profiles per run; zero means defaultDetailBatch
+	delay time.Duration // pause between two profile requests
 }
 
 type scrapeDetailData struct {
@@ -47,8 +51,16 @@ type SocialLink struct {
 	URL      string `json:"url"`
 }
 
-// requestDelay is the minimum pause between two profile requests.
-const requestDelay = 2 * time.Second
+const (
+	// requestDelay is the minimum pause between two profile requests.
+	requestDelay = 2 * time.Second
+	// defaultDetailBatch takes about 5 minutes at 3 seconds per profile; Lambda allows 15.
+	defaultDetailBatch = 100
+	// maxProfileFailures is how many fetches may fail in a row before the run ends.
+	maxProfileFailures = 5
+)
+
+var errDetailBatch = errors.New("scrape-detail-person: rows must not be negative")
 
 func (j scrapeDetailPerson) Name() string { return "scrape-detail-person" }
 
@@ -66,56 +78,64 @@ func waitBetweenRequests(ctx context.Context, d time.Duration) error {
 }
 
 func (j scrapeDetailPerson) Run(ctx context.Context) (jobs.Result, error) {
+	if j.batch < 0 {
+		return jobs.Result{}, errDetailBatch
+	}
 
-	codeSource := "congresovisible"
-	source, err := j.store.Queries().GetSourceByCode(ctx, codeSource)
+	source, err := j.store.Queries().GetSourceByCode(ctx, "congresovisible")
 	if err != nil {
 		return jobs.Result{}, err
 	}
 
-	persons, err := j.store.Queries().GetPersonsCongresoVisible(ctx)
+	persons, err := j.store.Queries().ListPersonsForDetail(ctx, int32(cmp.Or(j.batch, defaultDetailBatch)))
 	if err != nil {
 		return jobs.Result{}, err
 	}
 
-	result := jobs.Result{ItemsSeen: len(persons)}
-	abort := func(person database.GetPersonsCongresoVisibleRow, err error) (jobs.Result, error) {
-		result.Fail(source.ID, person.ID.String(), err)
-		return result, err
-	}
+	return j.refreshPersons(ctx, source, persons)
+}
+
+func (j scrapeDetailPerson) refreshPersons(ctx context.Context, source database.Source, persons []database.ListPersonsForDetailRow) (jobs.Result, error) {
+	var result jobs.Result
+	fetchFailures := 0
 
 	for i, person := range persons {
 
 		// Pause between profiles so the site sees a slow reader, not a flood.
 		if i > 0 {
-			if err := waitBetweenRequests(ctx, requestDelay); err != nil {
-				return abort(person, err)
+			if err := waitBetweenRequests(ctx, j.delay); err != nil {
+				return result, err
 			}
 		}
+		result.ItemsSeen++
 
-		req, err := j.createRequest(ctx, source.BaseUrl, "/congresistas/perfil/", person)
-		if err != nil {
-			return abort(person, err)
+		detail, fetchErr := j.fetchDetail(ctx, source.BaseUrl, person)
+		err := fetchErr
+		if err == nil {
+			_, err = j.updatePersonDetail(ctx, detail, person.ID)
+		}
+		// Out of time is not the profile's fault: it stays unchecked, first in line for the next run.
+		if ctx.Err() != nil && err != nil {
+			return result, fmt.Errorf("person %s: %w", person.ID, err)
 		}
 
-		_, body, err := httpRequestPage(req)
-		if err != nil {
-			return abort(person, err)
+		// A failed profile is checked too, or it would come first in every batch.
+		if markErr := j.markChecked(ctx, person.ID); markErr != nil {
+			return result, errors.Join(err, fmt.Errorf("mark person %s checked: %w", person.ID, markErr))
 		}
 
-		scrapedData, err := parseNextData[scrapeDetailData](body)
 		if err != nil {
-			return abort(person, err)
-		}
-
-		_, err = j.updatePersonDetail(ctx, scrapedData.Props.PageProps.Data, person.ID)
-		if err != nil {
-			log.Printf("update person %s: %v", person.ID, err)
+			log.Printf("person %s: %v", person.ID, err)
 			result.Fail(source.ID, person.ID.String(), err)
-			continue
+		} else {
+			result.ItemsUpdated++
 		}
 
-		result.ItemsUpdated++
+		if fetchErr == nil {
+			fetchFailures = 0
+		} else if fetchFailures++; fetchFailures >= maxProfileFailures {
+			return result, fmt.Errorf("%d consecutive profile fetch failures, last: %w", fetchFailures, fetchErr)
+		}
 	}
 
 	if result.ItemsFailed > 0 {
@@ -123,6 +143,28 @@ func (j scrapeDetailPerson) Run(ctx context.Context) (jobs.Result, error) {
 	}
 
 	return result, nil
+}
+
+func (j scrapeDetailPerson) fetchDetail(ctx context.Context, baseURL string, person database.ListPersonsForDetailRow) (personDetail, error) {
+	req, err := j.createRequest(ctx, baseURL, "/congresistas/perfil/", person)
+	if err != nil {
+		return personDetail{}, err
+	}
+	_, body, err := httpRequestPage(req)
+	if err != nil {
+		return personDetail{}, err
+	}
+	data, err := parseNextData[scrapeDetailData](body)
+	if err != nil {
+		return personDetail{}, err
+	}
+	return data.Props.PageProps.Data, nil
+}
+
+func (j scrapeDetailPerson) markChecked(ctx context.Context, id uuid.UUID) error {
+	return j.store.Write(ctx, func(q *database.Queries) error {
+		return q.MarkPersonDetailChecked(ctx, database.MarkPersonDetailCheckedParams{PersonID: id, CheckedAt: time.Now()})
+	})
 }
 
 func (j scrapeDetailPerson) updatePersonDetail(ctx context.Context, detail personDetail, id uuid.UUID) (database.Person, error) {
@@ -154,7 +196,7 @@ func (j scrapeDetailPerson) updatePersonDetail(ctx context.Context, detail perso
 	return person, nil
 }
 
-func (scrapeDetailPerson) createRequest(ctx context.Context, baseUrl string, complementUrl string, person database.GetPersonsCongresoVisibleRow) (*http.Request, error) {
+func (scrapeDetailPerson) createRequest(ctx context.Context, baseUrl string, complementUrl string, person database.ListPersonsForDetailRow) (*http.Request, error) {
 
 	nameSlug := strings.ReplaceAll(person.NameNorm.String, " ", "-")
 	idStr := strconv.Itoa(int(person.IDCongresoVisible.Int32))

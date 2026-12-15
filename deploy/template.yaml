@@ -1,0 +1,106 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: A Que Voto, the API and the scraper jobs. One stack per stage.
+
+# Before the first deploy of a stage, store its connection string by hand.
+# CloudFormation cannot create encrypted parameters:
+#   aws ssm put-parameter --type SecureString --name /aqv/<stage>/db-url --value <url>
+# Apply the migrations in sql/schema before deploying code that needs them.
+
+Parameters:
+  Stage:
+    Type: String
+    AllowedValues: [preview, prod]
+  ScraperContactUrl:
+    Type: String
+    AllowedPattern: "https?://.+"
+    Description: Public contact page sent in the scraper's User-Agent.
+
+Conditions:
+  IsProd: !Equals [!Ref Stage, prod]
+
+Globals:
+  Function:
+    Runtime: provided.al2023
+    Handler: bootstrap
+    Architectures: [arm64]
+    Environment:
+      Variables:
+        DB_URL_PARAMETER: !Sub /aqv/${Stage}/db-url
+
+Resources:
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub aqv-${Stage}-api
+      CodeUri: build/api
+      MemorySize: 256
+      Timeout: 10
+      LoggingConfig:
+        LogGroup: !Ref ApiLogs
+      # Open to the internet: the API checks its own bearer tokens.
+      FunctionUrlConfig:
+        AuthType: NONE
+        InvokeMode: RESPONSE_STREAM # the only mode lambdaurl supports
+      Policies:
+        - &ReadDbUrl
+          Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/aqv/${Stage}/db-url
+
+  ApiLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aqv/${Stage}/api
+      RetentionInDays: 30
+
+  JobsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub aqv-${Stage}-jobs
+      CodeUri: build/jobs
+      MemorySize: 512
+      Timeout: 900
+      LoggingConfig:
+        LogGroup: !Ref JobsLogs
+      Environment:
+        Variables:
+          SCRAPER_CONTACT_URL: !Ref ScraperContactUrl
+      Policies:
+        - *ReadDbUrl
+      # A failed job is not run again: that would scrape the site again right away.
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0
+        MaximumEventAgeInSeconds: 3600
+      # Schedules run in prod only. scrape-representatives and scrape-senadores have
+      # none on purpose: they insert everyone again when the list changes.
+      Events:
+        Bills:
+          Type: ScheduleV2
+          Properties:
+            Name: !Sub aqv-${Stage}-bills # SAM's default name is the same for both stages
+            Description: The 50 newest bills, every day
+            ScheduleExpression: cron(0 6 * * ? *)
+            ScheduleExpressionTimezone: America/Bogota
+            State: !If [IsProd, ENABLED, DISABLED]
+            Input: '{"job":"congreso_visible_bills","rows":50}'
+        PersonDetail:
+          Type: ScheduleV2
+          Properties:
+            Name: !Sub aqv-${Stage}-person-detail # SAM's default name is the same for both stages
+            Description: The 100 profiles checked longest ago, every day
+            ScheduleExpression: cron(30 6 * * ? *)
+            ScheduleExpressionTimezone: America/Bogota
+            State: !If [IsProd, ENABLED, DISABLED]
+            Input: '{"job":"scrape-detail-person"}'
+
+  JobsLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aqv/${Stage}/jobs
+      RetentionInDays: 30
+
+Outputs:
+  ApiUrl:
+    Value: !GetAtt ApiFunctionUrl.FunctionUrl
