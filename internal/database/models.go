@@ -278,6 +278,15 @@ type Person struct {
 	IDCongresoVisible sql.NullInt32
 }
 
+type PersonDetailCheck struct {
+	PersonID  uuid.UUID
+	CheckedAt time.Time
+	CreatedAt time.Time
+	CreatedBy uuid.UUID
+	UpdatedAt time.Time
+	UpdatedBy uuid.UUID
+}
+
 type RawDocument struct {
 	ID            uuid.UUID
 	SourceID      int16

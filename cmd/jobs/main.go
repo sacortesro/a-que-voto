@@ -39,9 +39,10 @@ func main() {
 	}
 }
 
-// jobRequest is the job to run. Page and Rows pick the bills window, counted from
-// the newest: page 1 is the newest Rows bills, page 2 the ones before those.
-// Zero means the job's default; the other jobs ignore them.
+// jobRequest is the job to run. For the bills job Page and Rows pick a window counted
+// from the newest: page 1 is the newest Rows bills, page 2 the ones before those. For
+// scrape-detail-person Rows is how many profiles to refresh. Zero means the job's
+// default; the other jobs ignore them.
 type jobRequest struct {
 	Job  string `json:"job"`
 	Page int    `json:"page"`
@@ -85,7 +86,7 @@ func runJob(ctx context.Context, req jobRequest) error {
 	registry, err := jobs.NewRegistry(
 		scrapePersons{store: s, chamber: chamberRepresentatives},
 		scrapePersons{store: s, chamber: chamberSenators},
-		scrapeDetailPerson{store: s},
+		scrapeDetailPerson{store: s, batch: req.Rows, delay: requestDelay},
 		&cv.BillsJob{Store: s, Fetcher: fetcher, Now: time.Now, SourceCode: "congresovisible", Page: req.Page, Rows: req.Rows},
 	)
 	if err != nil {

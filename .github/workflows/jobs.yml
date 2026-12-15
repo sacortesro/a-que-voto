@@ -12,7 +12,7 @@ on:
         required: false
         type: string
       rows:
-        description: "Bills job only: bills per page (default 15)"
+        description: "Bills job: bills per page (default 15). scrape-detail-person: profiles per run (default 100)"
         required: false
         type: string
   # Add a schedule here once the first job is registered in cmd/jobs, e.g.

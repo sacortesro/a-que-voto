@@ -3,12 +3,20 @@ INSERT INTO person (full_name, birth_date, photo_url, social_media, merged_into_
 VALUES ($1, $2, $3, $4, $5, $6)
 RETURNING *;
 
--- name: GetPersonsCongresoVisible :many
-SELECT id, name_norm, id_congreso_visible
-FROM person
-WHERE merged_into_id IS NULL
-AND id_congreso_visible IS NOT NULL
-ORDER BY id_congreso_visible;
+-- name: ListPersonsForDetail :many
+-- The people whose profile was tried longest ago; those never tried come first.
+SELECT p.id, p.name_norm, p.id_congreso_visible
+FROM person p
+LEFT JOIN person_detail_check c ON c.person_id = p.id
+WHERE p.merged_into_id IS NULL
+AND p.id_congreso_visible IS NOT NULL
+ORDER BY c.checked_at NULLS FIRST, p.id_congreso_visible
+LIMIT $1;
+
+-- name: MarkPersonDetailChecked :exec
+INSERT INTO person_detail_check (person_id, checked_at)
+VALUES ($1, $2)
+ON CONFLICT (person_id) DO UPDATE SET checked_at = EXCLUDED.checked_at;
 
 -- name: UpdatePersonDetail :one
 UPDATE person

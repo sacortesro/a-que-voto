@@ -9,6 +9,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -96,43 +97,6 @@ func (q *Queries) GetPersonIDByName(ctx context.Context, name string) (uuid.UUID
 	return id, err
 }
 
-const getPersonsCongresoVisible = `-- name: GetPersonsCongresoVisible :many
-SELECT id, name_norm, id_congreso_visible
-FROM person
-WHERE merged_into_id IS NULL
-AND id_congreso_visible IS NOT NULL
-ORDER BY id_congreso_visible
-`
-
-type GetPersonsCongresoVisibleRow struct {
-	ID                uuid.UUID
-	NameNorm          sql.NullString
-	IDCongresoVisible sql.NullInt32
-}
-
-func (q *Queries) GetPersonsCongresoVisible(ctx context.Context) ([]GetPersonsCongresoVisibleRow, error) {
-	rows, err := q.db.QueryContext(ctx, getPersonsCongresoVisible)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []GetPersonsCongresoVisibleRow
-	for rows.Next() {
-		var i GetPersonsCongresoVisibleRow
-		if err := rows.Scan(&i.ID, &i.NameNorm, &i.IDCongresoVisible); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listPersons = `-- name: ListPersons :many
 SELECT id, full_name, name_norm, birth_date, photo_url, social_media, merged_into_id, created_at, created_by, updated_at, updated_by, id_congreso_visible
 FROM person
@@ -181,6 +145,62 @@ func (q *Queries) ListPersons(ctx context.Context, arg ListPersonsParams) ([]Per
 		return nil, err
 	}
 	return items, nil
+}
+
+const listPersonsForDetail = `-- name: ListPersonsForDetail :many
+SELECT p.id, p.name_norm, p.id_congreso_visible
+FROM person p
+LEFT JOIN person_detail_check c ON c.person_id = p.id
+WHERE p.merged_into_id IS NULL
+AND p.id_congreso_visible IS NOT NULL
+ORDER BY c.checked_at NULLS FIRST, p.id_congreso_visible
+LIMIT $1
+`
+
+type ListPersonsForDetailRow struct {
+	ID                uuid.UUID
+	NameNorm          sql.NullString
+	IDCongresoVisible sql.NullInt32
+}
+
+// The people whose profile was tried longest ago; those never tried come first.
+func (q *Queries) ListPersonsForDetail(ctx context.Context, limit int32) ([]ListPersonsForDetailRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPersonsForDetail, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPersonsForDetailRow
+	for rows.Next() {
+		var i ListPersonsForDetailRow
+		if err := rows.Scan(&i.ID, &i.NameNorm, &i.IDCongresoVisible); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markPersonDetailChecked = `-- name: MarkPersonDetailChecked :exec
+INSERT INTO person_detail_check (person_id, checked_at)
+VALUES ($1, $2)
+ON CONFLICT (person_id) DO UPDATE SET checked_at = EXCLUDED.checked_at
+`
+
+type MarkPersonDetailCheckedParams struct {
+	PersonID  uuid.UUID
+	CheckedAt time.Time
+}
+
+func (q *Queries) MarkPersonDetailChecked(ctx context.Context, arg MarkPersonDetailCheckedParams) error {
+	_, err := q.db.ExecContext(ctx, markPersonDetailChecked, arg.PersonID, arg.CheckedAt)
+	return err
 }
 
 const updatePerson = `-- name: UpdatePerson :one
