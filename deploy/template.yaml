@@ -73,8 +73,8 @@ Resources:
       EventInvokeConfig:
         MaximumRetryAttempts: 0
         MaximumEventAgeInSeconds: 3600
-      # Schedules run in prod only. scrape-representatives and scrape-senadores have
-      # none on purpose: they insert everyone again when the list changes.
+      # Schedules run in prod only. On Mondays the two lists (one page each) run before
+      # the profiles, which visits only the people the lists show as new or changed.
       Events:
         Bills:
           Type: ScheduleV2
@@ -85,12 +85,30 @@ Resources:
             ScheduleExpressionTimezone: America/Bogota
             State: !If [IsProd, ENABLED, DISABLED]
             Input: '{"job":"congreso_visible_bills","rows":50}'
+        Representatives:
+          Type: ScheduleV2
+          Properties:
+            Name: !Sub aqv-${Stage}-representatives
+            Description: The list of representatives, on Mondays
+            ScheduleExpression: cron(0 5 ? * MON *)
+            ScheduleExpressionTimezone: America/Bogota
+            State: !If [IsProd, ENABLED, DISABLED]
+            Input: '{"job":"scrape-representatives"}'
+        Senators:
+          Type: ScheduleV2
+          Properties:
+            Name: !Sub aqv-${Stage}-senators
+            Description: The list of senators, on Mondays
+            ScheduleExpression: cron(5 5 ? * MON *)
+            ScheduleExpressionTimezone: America/Bogota
+            State: !If [IsProd, ENABLED, DISABLED]
+            Input: '{"job":"scrape-senadores"}'
         PersonDetail:
           Type: ScheduleV2
           Properties:
-            Name: !Sub aqv-${Stage}-person-detail # SAM's default name is the same for both stages
-            Description: The 100 profiles checked longest ago, every day
-            ScheduleExpression: cron(30 6 * * ? *)
+            Name: !Sub aqv-${Stage}-person-detail
+            Description: "New, changed or 90 days old profiles, at most 100, on Mondays"
+            ScheduleExpression: cron(30 5 ? * MON *)
             ScheduleExpressionTimezone: America/Bogota
             State: !If [IsProd, ENABLED, DISABLED]
             Input: '{"job":"scrape-detail-person"}'

@@ -10,7 +10,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -18,10 +17,12 @@ import (
 	"github.com/sacortesro/a-que-voto/internal/database"
 	"github.com/sacortesro/a-que-voto/internal/jobs"
 	"github.com/sacortesro/a-que-voto/internal/store"
+	"github.com/sqlc-dev/pqtype"
 )
 
-// scrapeDetailPerson refreshes the profiles that were tried longest ago, one batch
-// per run. Repeated runs go through everyone, so no run needs to fit them all.
+// scrapeDetailPerson visits the profiles of people who are new, whose entry in the list
+// changed, whose last visit failed, or who were not visited for detailMaxAge. A run visits
+// one batch at most; the next one continues.
 type scrapeDetailPerson struct {
 	store *store.Store
 	batch int           // profiles per run; zero means defaultDetailBatch
@@ -58,6 +59,8 @@ const (
 	defaultDetailBatch = 100
 	// maxProfileFailures is how many fetches may fail in a row before the run ends.
 	maxProfileFailures = 5
+	// detailMaxAge is when an unchanged profile is visited again: the list does not show every change.
+	detailMaxAge = 90 * 24 * time.Hour
 )
 
 var errDetailBatch = errors.New("scrape-detail-person: rows must not be negative")
@@ -87,7 +90,11 @@ func (j scrapeDetailPerson) Run(ctx context.Context) (jobs.Result, error) {
 		return jobs.Result{}, err
 	}
 
-	persons, err := j.store.Queries().ListPersonsForDetail(ctx, int32(cmp.Or(j.batch, defaultDetailBatch)))
+	persons, err := j.store.Queries().ListPersonsForDetail(ctx, database.ListPersonsForDetailParams{
+		SourceID:    source.ID,
+		StaleBefore: time.Now().Add(-detailMaxAge),
+		MaxPersons:  int32(cmp.Or(j.batch, defaultDetailBatch)),
+	})
 	if err != nil {
 		return jobs.Result{}, err
 	}
@@ -112,19 +119,18 @@ func (j scrapeDetailPerson) refreshPersons(ctx context.Context, source database.
 		detail, fetchErr := j.fetchDetail(ctx, source.BaseUrl, person)
 		err := fetchErr
 		if err == nil {
-			_, err = j.updatePersonDetail(ctx, detail, person.ID)
+			err = j.updatePersonDetail(ctx, detail, person.ID)
 		}
 		// Out of time is not the profile's fault: it stays unchecked, first in line for the next run.
 		if ctx.Err() != nil && err != nil {
 			return result, fmt.Errorf("person %s: %w", person.ID, err)
 		}
 
-		// A failed profile is checked too, or it would come first in every batch.
-		if markErr := j.markChecked(ctx, person.ID); markErr != nil {
-			return result, errors.Join(err, fmt.Errorf("mark person %s checked: %w", person.ID, markErr))
-		}
-
 		if err != nil {
+			// The failed try is recorded, or the person would come first in every batch.
+			if markErr := j.markFailed(ctx, person.ID); markErr != nil {
+				return result, errors.Join(err, fmt.Errorf("mark person %s failed: %w", person.ID, markErr))
+			}
 			log.Printf("person %s: %v", person.ID, err)
 			result.Fail(source.ID, person.ID.String(), err)
 		} else {
@@ -161,52 +167,64 @@ func (j scrapeDetailPerson) fetchDetail(ctx context.Context, baseURL string, per
 	return data.Props.PageProps.Data, nil
 }
 
-func (j scrapeDetailPerson) markChecked(ctx context.Context, id uuid.UUID) error {
+func (j scrapeDetailPerson) markFailed(ctx context.Context, id uuid.UUID) error {
 	return j.store.Write(ctx, func(q *database.Queries) error {
-		return q.MarkPersonDetailChecked(ctx, database.MarkPersonDetailCheckedParams{PersonID: id, CheckedAt: time.Now()})
+		return q.MarkPersonDetailFailed(ctx, database.MarkPersonDetailFailedParams{PersonID: id, CheckedAt: time.Now()})
 	})
 }
 
-func (j scrapeDetailPerson) updatePersonDetail(ctx context.Context, detail personDetail, id uuid.UUID) (database.Person, error) {
-
-	birth, err := time.Parse("2006-01-02", detail.BirthDate)
-	if err != nil {
-		return database.Person{}, err
+// updatePersonDetail saves the profile and marks it checked. A birth date or social media
+// edited by hand since the last visit stays as it is.
+func (j scrapeDetailPerson) updatePersonDetail(ctx context.Context, detail personDetail, id uuid.UUID) error {
+	var birth sql.NullTime // a profile may have no birth date
+	if detail.BirthDate != "" {
+		t, err := time.Parse(time.DateOnly, detail.BirthDate)
+		if err != nil {
+			return err
+		}
+		birth = sql.NullTime{Time: t, Valid: true}
 	}
 
-	socialMedia, err := json.Marshal(socialMediaToSocialLink(detail))
+	social, err := json.Marshal(socialMediaToSocialLink(detail))
 	if err != nil {
-		return database.Person{}, err
-	}
-
-	var person database.Person
-	err = j.store.Write(ctx, func(q *database.Queries) error {
-		var err error
-		person, err = q.UpdatePersonDetail(ctx, database.UpdatePersonDetailParams{
-			BirthDate:   sql.NullTime{Time: birth, Valid: true},
-			SocialMedia: socialMedia,
-			ID:          id,
-		})
 		return err
-	})
-
-	if err != nil {
-		return person, err
 	}
-	return person, nil
+
+	return j.store.Write(ctx, func(q *database.Queries) error {
+		stored, err := q.GetPersonDetail(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !birth.Valid {
+			birth = stored.SeenBirthDate // a date the profile lost is kept
+		}
+		upd := database.UpdatePersonDetailParams{ID: id, BirthDate: stored.BirthDate, SocialMedia: stored.SocialMedia}
+		if stored.BirthDateOwned {
+			upd.BirthDate = birth
+		}
+		if stored.SocialMediaOwned {
+			upd.SocialMedia = social
+		}
+		if err := q.UpdatePersonDetail(ctx, upd); err != nil {
+			return err
+		}
+		return q.MarkPersonDetailChecked(ctx, database.MarkPersonDetailCheckedParams{
+			PersonID: id, CheckedAt: time.Now(), BirthDate: birth,
+			SocialMedia: pqtype.NullRawMessage{RawMessage: social, Valid: true},
+		})
+	})
 }
 
 func (scrapeDetailPerson) createRequest(ctx context.Context, baseUrl string, complementUrl string, person database.ListPersonsForDetailRow) (*http.Request, error) {
 
 	nameSlug := strings.ReplaceAll(person.NameNorm.String, " ", "-")
-	idStr := strconv.Itoa(int(person.IDCongresoVisible.Int32))
 
 	u, err := url.Parse(baseUrl)
 	if err != nil {
 		return nil, err
 	}
 
-	u = u.JoinPath(complementUrl, nameSlug, idStr)
+	u = u.JoinPath(complementUrl, nameSlug, person.ExternalID)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {

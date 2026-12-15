@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/sqlc-dev/pqtype"
 )
 
 const createPerson = `-- name: CreatePerson :one
@@ -56,6 +57,60 @@ func (q *Queries) CreatePerson(ctx context.Context, arg CreatePersonParams) (Per
 	return i, err
 }
 
+const findPersonsByName = `-- name: FindPersonsByName :many
+SELECT p.id, p.full_name, p.name_norm, p.birth_date, p.photo_url, p.social_media, p.merged_into_id, p.created_at, p.created_by, p.updated_at, p.updated_by, p.id_congreso_visible FROM person p
+WHERE btrim(regexp_replace(p.name_norm, '\s+', ' ', 'g')) = $1::text
+AND p.merged_into_id IS NULL
+AND NOT EXISTS (
+  SELECT 1 FROM source_record sr
+  WHERE sr.source_id = $2 AND sr.entity_type = 'person'
+    AND sr.entity_id = p.id AND sr.external_id <> $3)
+ORDER BY p.id
+`
+
+type FindPersonsByNameParams struct {
+	Name       string
+	SourceID   int16
+	ExternalID string
+}
+
+// People with this exact normalized name that the source does not know under another id.
+func (q *Queries) FindPersonsByName(ctx context.Context, arg FindPersonsByNameParams) ([]Person, error) {
+	rows, err := q.db.QueryContext(ctx, findPersonsByName, arg.Name, arg.SourceID, arg.ExternalID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Person
+	for rows.Next() {
+		var i Person
+		if err := rows.Scan(
+			&i.ID,
+			&i.FullName,
+			&i.NameNorm,
+			&i.BirthDate,
+			&i.PhotoUrl,
+			&i.SocialMedia,
+			&i.MergedIntoID,
+			&i.CreatedAt,
+			&i.CreatedBy,
+			&i.UpdatedAt,
+			&i.UpdatedBy,
+			&i.IDCongresoVisible,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getPersonByID = `-- name: GetPersonByID :one
 SELECT id, full_name, name_norm, birth_date, photo_url, social_media, merged_into_id, created_at, created_by, updated_at, updated_by, id_congreso_visible
 FROM person
@@ -65,6 +120,63 @@ AND merged_into_id IS NULL
 
 func (q *Queries) GetPersonByID(ctx context.Context, id uuid.UUID) (Person, error) {
 	row := q.db.QueryRowContext(ctx, getPersonByID, id)
+	var i Person
+	err := row.Scan(
+		&i.ID,
+		&i.FullName,
+		&i.NameNorm,
+		&i.BirthDate,
+		&i.PhotoUrl,
+		&i.SocialMedia,
+		&i.MergedIntoID,
+		&i.CreatedAt,
+		&i.CreatedBy,
+		&i.UpdatedAt,
+		&i.UpdatedBy,
+		&i.IDCongresoVisible,
+	)
+	return i, err
+}
+
+const getPersonDetail = `-- name: GetPersonDetail :one
+SELECT p.birth_date, p.social_media, c.birth_date AS seen_birth_date,
+  (p.birth_date IS NOT DISTINCT FROM c.birth_date)::boolean AS birth_date_owned,
+  (p.social_media = COALESCE(c.social_media, '[]'::jsonb))::boolean AS social_media_owned
+FROM person p
+LEFT JOIN person_detail_check c ON c.person_id = p.id
+WHERE p.id = $1
+FOR UPDATE OF p
+`
+
+type GetPersonDetailRow struct {
+	BirthDate        sql.NullTime
+	SocialMedia      json.RawMessage
+	SeenBirthDate    sql.NullTime
+	BirthDateOwned   bool
+	SocialMediaOwned bool
+}
+
+// A value is owned by the source while it is what the last visit found (or still empty).
+func (q *Queries) GetPersonDetail(ctx context.Context, id uuid.UUID) (GetPersonDetailRow, error) {
+	row := q.db.QueryRowContext(ctx, getPersonDetail, id)
+	var i GetPersonDetailRow
+	err := row.Scan(
+		&i.BirthDate,
+		&i.SocialMedia,
+		&i.SeenBirthDate,
+		&i.BirthDateOwned,
+		&i.SocialMediaOwned,
+	)
+	return i, err
+}
+
+const getPersonForWrite = `-- name: GetPersonForWrite :one
+SELECT id, full_name, name_norm, birth_date, photo_url, social_media, merged_into_id, created_at, created_by, updated_at, updated_by, id_congreso_visible FROM person WHERE id = $1 FOR UPDATE
+`
+
+// Also returns a merged person, so the caller can follow merged_into_id.
+func (q *Queries) GetPersonForWrite(ctx context.Context, id uuid.UUID) (Person, error) {
+	row := q.db.QueryRowContext(ctx, getPersonForWrite, id)
 	var i Person
 	err := row.Scan(
 		&i.ID,
@@ -148,24 +260,33 @@ func (q *Queries) ListPersons(ctx context.Context, arg ListPersonsParams) ([]Per
 }
 
 const listPersonsForDetail = `-- name: ListPersonsForDetail :many
-SELECT p.id, p.name_norm, p.id_congreso_visible
-FROM person p
+SELECT p.id, p.name_norm, sr.external_id
+FROM source_record sr
+JOIN person p ON p.id = sr.entity_id
 LEFT JOIN person_detail_check c ON c.person_id = p.id
-WHERE p.merged_into_id IS NULL
-AND p.id_congreso_visible IS NOT NULL
-ORDER BY c.checked_at NULLS FIRST, p.id_congreso_visible
-LIMIT $1
+WHERE sr.source_id = $1 AND sr.entity_type = 'person'
+AND p.merged_into_id IS NULL
+AND (c.person_id IS NULL OR c.due OR c.checked_at < $2)
+ORDER BY c.checked_at NULLS FIRST, sr.external_id
+LIMIT $3
 `
 
-type ListPersonsForDetailRow struct {
-	ID                uuid.UUID
-	NameNorm          sql.NullString
-	IDCongresoVisible sql.NullInt32
+type ListPersonsForDetailParams struct {
+	SourceID    int16
+	StaleBefore time.Time
+	MaxPersons  int32
 }
 
-// The people whose profile was tried longest ago; those never tried come first.
-func (q *Queries) ListPersonsForDetail(ctx context.Context, limit int32) ([]ListPersonsForDetailRow, error) {
-	rows, err := q.db.QueryContext(ctx, listPersonsForDetail, limit)
+type ListPersonsForDetailRow struct {
+	ID         uuid.UUID
+	NameNorm   sql.NullString
+	ExternalID string
+}
+
+// The people of a source whose profile needs a visit: never tried, due, or tried
+// before stale_before. Those never tried come first, then the oldest try.
+func (q *Queries) ListPersonsForDetail(ctx context.Context, arg ListPersonsForDetailParams) ([]ListPersonsForDetailRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPersonsForDetail, arg.SourceID, arg.StaleBefore, arg.MaxPersons)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +294,7 @@ func (q *Queries) ListPersonsForDetail(ctx context.Context, limit int32) ([]List
 	var items []ListPersonsForDetailRow
 	for rows.Next() {
 		var i ListPersonsForDetailRow
-		if err := rows.Scan(&i.ID, &i.NameNorm, &i.IDCongresoVisible); err != nil {
+		if err := rows.Scan(&i.ID, &i.NameNorm, &i.ExternalID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -188,18 +309,52 @@ func (q *Queries) ListPersonsForDetail(ctx context.Context, limit int32) ([]List
 }
 
 const markPersonDetailChecked = `-- name: MarkPersonDetailChecked :exec
-INSERT INTO person_detail_check (person_id, checked_at)
-VALUES ($1, $2)
-ON CONFLICT (person_id) DO UPDATE SET checked_at = EXCLUDED.checked_at
+INSERT INTO person_detail_check (person_id, checked_at, birth_date, social_media)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (person_id) DO UPDATE
+SET checked_at = EXCLUDED.checked_at, due = false,
+    birth_date = EXCLUDED.birth_date, social_media = EXCLUDED.social_media
 `
 
 type MarkPersonDetailCheckedParams struct {
+	PersonID    uuid.UUID
+	CheckedAt   time.Time
+	BirthDate   sql.NullTime
+	SocialMedia pqtype.NullRawMessage
+}
+
+func (q *Queries) MarkPersonDetailChecked(ctx context.Context, arg MarkPersonDetailCheckedParams) error {
+	_, err := q.db.ExecContext(ctx, markPersonDetailChecked,
+		arg.PersonID,
+		arg.CheckedAt,
+		arg.BirthDate,
+		arg.SocialMedia,
+	)
+	return err
+}
+
+const markPersonDetailFailed = `-- name: MarkPersonDetailFailed :exec
+INSERT INTO person_detail_check (person_id, checked_at, due)
+VALUES ($1, $2, true)
+ON CONFLICT (person_id) DO UPDATE SET checked_at = EXCLUDED.checked_at, due = true
+`
+
+type MarkPersonDetailFailedParams struct {
 	PersonID  uuid.UUID
 	CheckedAt time.Time
 }
 
-func (q *Queries) MarkPersonDetailChecked(ctx context.Context, arg MarkPersonDetailCheckedParams) error {
-	_, err := q.db.ExecContext(ctx, markPersonDetailChecked, arg.PersonID, arg.CheckedAt)
+func (q *Queries) MarkPersonDetailFailed(ctx context.Context, arg MarkPersonDetailFailedParams) error {
+	_, err := q.db.ExecContext(ctx, markPersonDetailFailed, arg.PersonID, arg.CheckedAt)
+	return err
+}
+
+const setPersonDetailDue = `-- name: SetPersonDetailDue :exec
+UPDATE person_detail_check SET due = true WHERE person_id = $1
+`
+
+func (q *Queries) SetPersonDetailDue(ctx context.Context, personID uuid.UUID) error {
+	_, err := q.db.ExecContext(ctx, setPersonDetailDue, personID)
 	return err
 }
 
@@ -251,12 +406,12 @@ func (q *Queries) UpdatePerson(ctx context.Context, arg UpdatePersonParams) (Per
 	return i, err
 }
 
-const updatePersonDetail = `-- name: UpdatePersonDetail :one
+const updatePersonDetail = `-- name: UpdatePersonDetail :exec
 UPDATE person
 SET birth_date = $1,
     social_media = $2
 WHERE id = $3
-RETURNING id, full_name, name_norm, birth_date, photo_url, social_media, merged_into_id, created_at, created_by, updated_at, updated_by, id_congreso_visible
+AND (birth_date IS DISTINCT FROM $1 OR social_media <> $2)
 `
 
 type UpdatePersonDetailParams struct {
@@ -265,22 +420,31 @@ type UpdatePersonDetailParams struct {
 	ID          uuid.UUID
 }
 
-func (q *Queries) UpdatePersonDetail(ctx context.Context, arg UpdatePersonDetailParams) (Person, error) {
-	row := q.db.QueryRowContext(ctx, updatePersonDetail, arg.BirthDate, arg.SocialMedia, arg.ID)
-	var i Person
-	err := row.Scan(
-		&i.ID,
-		&i.FullName,
-		&i.NameNorm,
-		&i.BirthDate,
-		&i.PhotoUrl,
-		&i.SocialMedia,
-		&i.MergedIntoID,
-		&i.CreatedAt,
-		&i.CreatedBy,
-		&i.UpdatedAt,
-		&i.UpdatedBy,
-		&i.IDCongresoVisible,
+func (q *Queries) UpdatePersonDetail(ctx context.Context, arg UpdatePersonDetailParams) error {
+	_, err := q.db.ExecContext(ctx, updatePersonDetail, arg.BirthDate, arg.SocialMedia, arg.ID)
+	return err
+}
+
+const updatePersonFromSource = `-- name: UpdatePersonFromSource :exec
+UPDATE person
+SET full_name = $2, photo_url = $3, id_congreso_visible = $4
+WHERE id = $1
+AND (full_name, photo_url, id_congreso_visible) IS DISTINCT FROM ($2, $3, $4)
+`
+
+type UpdatePersonFromSourceParams struct {
+	ID                uuid.UUID
+	FullName          string
+	PhotoUrl          sql.NullString
+	IDCongresoVisible sql.NullInt32
+}
+
+func (q *Queries) UpdatePersonFromSource(ctx context.Context, arg UpdatePersonFromSourceParams) error {
+	_, err := q.db.ExecContext(ctx, updatePersonFromSource,
+		arg.ID,
+		arg.FullName,
+		arg.PhotoUrl,
+		arg.IDCongresoVisible,
 	)
-	return i, err
+	return err
 }

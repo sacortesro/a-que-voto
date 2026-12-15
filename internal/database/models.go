@@ -279,12 +279,15 @@ type Person struct {
 }
 
 type PersonDetailCheck struct {
-	PersonID  uuid.UUID
-	CheckedAt time.Time
-	CreatedAt time.Time
-	CreatedBy uuid.UUID
-	UpdatedAt time.Time
-	UpdatedBy uuid.UUID
+	PersonID    uuid.UUID
+	CheckedAt   time.Time
+	CreatedAt   time.Time
+	CreatedBy   uuid.UUID
+	UpdatedAt   time.Time
+	UpdatedBy   uuid.UUID
+	Due         bool
+	BirthDate   sql.NullTime
+	SocialMedia pqtype.NullRawMessage
 }
 
 type RawDocument struct {

@@ -24,3 +24,7 @@ SELECT EXISTS (
   WHERE source_id = sqlc.arg(source_id) AND entity_type = sqlc.arg(entity_type)
     AND entity_id = sqlc.arg(entity_id)::uuid AND external_id <> sqlc.arg(external_id)
 );
+
+-- name: GetSourceRecord :one
+SELECT * FROM source_record
+WHERE source_id = $1 AND entity_type = $2 AND external_id = $3;
