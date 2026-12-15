@@ -56,6 +56,60 @@ func (q *Queries) CreatePerson(ctx context.Context, arg CreatePersonParams) (Per
 	return i, err
 }
 
+const findPersonsByName = `-- name: FindPersonsByName :many
+SELECT p.id, p.full_name, p.name_norm, p.birth_date, p.photo_url, p.social_media, p.merged_into_id, p.created_at, p.created_by, p.updated_at, p.updated_by, p.id_congreso_visible FROM person p
+WHERE btrim(regexp_replace(p.name_norm, '\s+', ' ', 'g')) = $1::text
+AND p.merged_into_id IS NULL
+AND NOT EXISTS (
+  SELECT 1 FROM source_record sr
+  WHERE sr.source_id = $2 AND sr.entity_type = 'person'
+    AND sr.entity_id = p.id AND sr.external_id <> $3)
+ORDER BY p.id
+`
+
+type FindPersonsByNameParams struct {
+	Name       string
+	SourceID   int16
+	ExternalID string
+}
+
+// People with this exact normalized name that the source does not know under another id.
+func (q *Queries) FindPersonsByName(ctx context.Context, arg FindPersonsByNameParams) ([]Person, error) {
+	rows, err := q.db.QueryContext(ctx, findPersonsByName, arg.Name, arg.SourceID, arg.ExternalID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Person
+	for rows.Next() {
+		var i Person
+		if err := rows.Scan(
+			&i.ID,
+			&i.FullName,
+			&i.NameNorm,
+			&i.BirthDate,
+			&i.PhotoUrl,
+			&i.SocialMedia,
+			&i.MergedIntoID,
+			&i.CreatedAt,
+			&i.CreatedBy,
+			&i.UpdatedAt,
+			&i.UpdatedBy,
+			&i.IDCongresoVisible,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getPersonByID = `-- name: GetPersonByID :one
 SELECT id, full_name, name_norm, birth_date, photo_url, social_media, merged_into_id, created_at, created_by, updated_at, updated_by, id_congreso_visible
 FROM person
@@ -65,6 +119,31 @@ AND merged_into_id IS NULL
 
 func (q *Queries) GetPersonByID(ctx context.Context, id uuid.UUID) (Person, error) {
 	row := q.db.QueryRowContext(ctx, getPersonByID, id)
+	var i Person
+	err := row.Scan(
+		&i.ID,
+		&i.FullName,
+		&i.NameNorm,
+		&i.BirthDate,
+		&i.PhotoUrl,
+		&i.SocialMedia,
+		&i.MergedIntoID,
+		&i.CreatedAt,
+		&i.CreatedBy,
+		&i.UpdatedAt,
+		&i.UpdatedBy,
+		&i.IDCongresoVisible,
+	)
+	return i, err
+}
+
+const getPersonForWrite = `-- name: GetPersonForWrite :one
+SELECT id, full_name, name_norm, birth_date, photo_url, social_media, merged_into_id, created_at, created_by, updated_at, updated_by, id_congreso_visible FROM person WHERE id = $1 FOR UPDATE
+`
+
+// Also returns a merged person, so the caller can follow merged_into_id.
+func (q *Queries) GetPersonForWrite(ctx context.Context, id uuid.UUID) (Person, error) {
+	row := q.db.QueryRowContext(ctx, getPersonForWrite, id)
 	var i Person
 	err := row.Scan(
 		&i.ID,
@@ -283,4 +362,28 @@ func (q *Queries) UpdatePersonDetail(ctx context.Context, arg UpdatePersonDetail
 		&i.IDCongresoVisible,
 	)
 	return i, err
+}
+
+const updatePersonFromSource = `-- name: UpdatePersonFromSource :exec
+UPDATE person
+SET full_name = $2, photo_url = $3, id_congreso_visible = $4
+WHERE id = $1
+AND (full_name, photo_url, id_congreso_visible) IS DISTINCT FROM ($2, $3, $4)
+`
+
+type UpdatePersonFromSourceParams struct {
+	ID                uuid.UUID
+	FullName          string
+	PhotoUrl          sql.NullString
+	IDCongresoVisible sql.NullInt32
+}
+
+func (q *Queries) UpdatePersonFromSource(ctx context.Context, arg UpdatePersonFromSourceParams) error {
+	_, err := q.db.ExecContext(ctx, updatePersonFromSource,
+		arg.ID,
+		arg.FullName,
+		arg.PhotoUrl,
+		arg.IDCongresoVisible,
+	)
+	return err
 }
