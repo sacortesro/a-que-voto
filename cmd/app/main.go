@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"log"
@@ -27,7 +28,7 @@ func main() {
 }
 
 func run() error {
-	dbURL, err := config.RequireEnv("DB_URL")
+	dbURL, err := config.DatabaseURL(context.Background())
 	if err != nil {
 		return err
 	}

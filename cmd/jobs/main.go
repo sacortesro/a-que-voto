@@ -63,7 +63,7 @@ func run(args []string) error {
 // runJob builds everything per call: a warm Lambda process serves many events, and
 // each one needs its own window and a fresh robots.txt check.
 func runJob(ctx context.Context, req jobRequest) error {
-	dbURL, err := config.RequireEnv("DB_URL")
+	dbURL, err := config.DatabaseURL(ctx)
 	if err != nil {
 		return err
 	}
