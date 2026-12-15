@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/aws/aws-lambda-go/lambdaurl"
 	"github.com/joho/godotenv"
 	"github.com/sacortesro/a-que-voto/cmd/app/controllers"
 	"github.com/sacortesro/a-que-voto/cmd/app/routers"
@@ -26,11 +27,6 @@ func main() {
 }
 
 func run() error {
-	port, err := config.RequireEnv("PORT")
-	if err != nil {
-		return err
-	}
-
 	dbURL, err := config.RequireEnv("DB_URL")
 	if err != nil {
 		return err
@@ -43,10 +39,22 @@ func run() error {
 	defer conn.Close()
 
 	s := store.New(conn)
-	cfg := controllers.NewAPIConfig(s)
+	router := routers.GetRouter(controllers.NewAPIConfig(s), actors.Token(s.Queries()))
+
+	// Needs a Function URL with InvokeMode RESPONSE_STREAM. Lambda's own timeout
+	// replaces the server timeouts below.
+	if config.OnLambda() {
+		lambdaurl.Start(lambdaHandler(router))
+		return nil
+	}
+
+	port, err := config.RequireEnv("PORT")
+	if err != nil {
+		return err
+	}
 
 	srv := &http.Server{
-		Handler:           routers.GetRouter(cfg, actors.Token(s.Queries())),
+		Handler:           router,
 		Addr:              ":" + port,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
