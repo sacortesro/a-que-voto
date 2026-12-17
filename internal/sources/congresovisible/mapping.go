@@ -36,6 +36,7 @@ func CanonicalNumber(raw string, chamber byte, filedAt time.Time) (string, error
 var kinds = map[string]string{
 	"proyecto de ley":              "ley",
 	"proyecto de acto legislativo": "acto_legislativo",
+	"proyecto acto legislativo":    "acto_legislativo", // as CV labels some, e.g. bill 16222
 	"proyecto de ley estatutaria":  "ley_estatutaria",
 	"proyecto de ley organica":     "ley_organica",
 }
