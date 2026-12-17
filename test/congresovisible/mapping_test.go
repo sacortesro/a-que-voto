@@ -50,6 +50,7 @@ func TestMapKind(t *testing.T) {
 	ok := map[string]string{
 		"Proyecto de Ley": "ley", "proyecto de ley": "ley", "  Proyecto de ley ": "ley",
 		"Proyecto de Acto Legislativo": "acto_legislativo",
+		"Proyecto Acto Legislativo":    "acto_legislativo", // CV's label for bill 16222
 		"Proyecto de ley Estatutaria":  "ley_estatutaria",
 		"Proyecto de ley Orgánica":     "ley_organica",
 	}
